@@ -1493,7 +1493,7 @@
                 <span class="tab-icon">📊</span>
                 <span class="tab-text">
                     <strong>Precios por Barrio</strong>
-                    <small>Precios m² por zona</small>
+                    <small>DB: <code>core.barrios_datos</code> · <code>precios_barrios.json</code></small>
                 </span>
             </button>
 
@@ -1501,7 +1501,7 @@
                 <span class="tab-icon">🏠</span>
                 <span class="tab-text">
                     <strong>Propiedades</strong>
-                    <small>Inventario completo</small>
+                    <small>Fuente: <code>propiedades.json</code></small>
                 </span>
             </button>
 
@@ -1509,7 +1509,7 @@
                 <span class="tab-icon">📈</span>
                 <span class="tab-text">
                     <strong>Análisis de Mercado</strong>
-                    <small>Datos de portales</small>
+                    <small>DB: <code>core.barrios_datos</code> · <code>scraping.json</code></small>
                 </span>
             </button>
 
@@ -1517,7 +1517,7 @@
                 <span class="tab-icon">🏙️</span>
                 <span class="tab-text">
                     <strong>Entorno / Barrios</strong>
-                    <small>Info de zonas con IA</small>
+                    <small>DB: <code>core.barrios_datos</code> · <code>entorno.json</code></small>
                 </span>
             </button>
 
@@ -1869,7 +1869,7 @@
                             </tr>
                         </thead>
                         <tbody id="market-properties-table">
-                            <tr><td colspan="6" style="text-align: center; padding: 40px;">Haz clic en "Cargar Datos" para ver el análisis</td></tr>
+                            <tr><td colspan="6" style="text-align: center; padding: 40px;">Haz clic en "Recargar" o ejecutá un scraping para ver el análisis</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -2578,8 +2578,8 @@
                 const origenBadge = c.origen ? `<span class="status-badge status-confirmada" style="font-size: 0.7rem; padding: 2px 8px;">${c.origen}</span>` : '';
                 const fechaFormateada = c.created_at ? formatearFecha(c.created_at) : 'N/A';
 
-                // ✅ Desglose por canal (por si el backend ya manda los campos; si no, cae a 0)
-                const consultasWeb = c.consultas_web || 0;
+                // ✅ Desglose por canal (por si el backend ya manda los campos; si no, cae a total_consultas)
+                const consultasWeb = c.consultas_web || c.total_consultas || 0;
                 const consultasIG  = c.consultas_ig  || 0;
                 const consultasFB  = c.consultas_fb  || 0;
 
@@ -2665,7 +2665,10 @@
                             </div>
                         </div>
                         
-                        <div class="card-actions" style="grid-template-columns: 1fr 1fr;">
+                        <div class="card-actions" style="grid-template-columns: 1fr 1fr 1fr;">
+                            <button class="btn btn-outline" onclick="verHistorialPersona(${c.id})">
+                                🕒 Historial
+                            </button>
                             <button class="btn btn-primary" onclick="abrirEditarContactoWeb(${c.id})">
                                 📝 Editar
                             </button>
@@ -2678,6 +2681,75 @@
             });
 
             container.innerHTML = html;
+        }
+
+        async function verHistorialPersona(personaId) {
+            try {
+                const res = await fetchConClave(`/api/personas/${personaId}/historial`);
+                if (res.error) {
+                    mostrarToast('❌ ' + res.error, 'error');
+                    return;
+                }
+                const p = res.persona || {};
+                const interacciones = res.interacciones || [];
+
+                const tipoConfig = {
+                    'formulario':    { emoji: '🌐', label: 'Formulario Web', bg: '#dbeafe', color: '#1e40af' },
+                    'consulta_chat': { emoji: '🤖', label: 'Chat IA / Redes', bg: '#fef3c7', color: '#92400e' },
+                    'lead':          { emoji: '💬', label: 'Lead', bg: '#dcfce7', color: '#166534' },
+                    'cita':          { emoji: '📅', label: 'Cita', bg: '#e0e7ff', color: '#3730a3' },
+                    'busqueda':      { emoji: '🔍', label: 'Búsqueda', bg: '#f1f5f9', color: '#334155' }
+                };
+
+                const itemsHtml = interacciones.length === 0
+                    ? `<div style="text-align: center; padding: 2rem; color: var(--text-muted);">${res.message || 'Sin interacciones registradas para esta persona.'}</div>`
+                    : interacciones.map(it => {
+                        const cfg = tipoConfig[it.tipo] || { emoji: '📍', label: it.tipo || 'evento', bg: '#f1f5f9', color: '#334155' };
+                        const fechaStr = it.fecha ? formatearFecha(it.fecha) : 'N/A';
+                        const ctx = [it.contexto_1, it.contexto_2].filter(Boolean).join(' · ');
+                        const det = it.detalle ? JSON.stringify(it.detalle, null, 2) : '';
+                        return `
+                            <div style="padding: 0.75rem; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 0.75rem; background: #fff;">
+                                <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                                    <span style="background: ${cfg.bg}; color: ${cfg.color}; padding: 2px 8px; border-radius: 12px; font-size: 0.75rem; font-weight: 600;">${cfg.emoji} ${cfg.label}</span>
+                                    <span style="font-size: 0.75rem; color: var(--text-muted);">${it.canal || ''} · ${fechaStr}</span>
+                                </div>
+                                ${ctx ? `<div style="margin-top: 0.4rem; font-size: 0.85rem;"><strong>${ctx}</strong></div>` : ''}
+                                ${det ? `<pre style="margin: 0.5rem 0 0 0; font-size: 0.75rem; background: #f8fafc; padding: 0.5rem; border-radius: 6px; overflow-x: auto; white-space: pre-wrap;">${det.length > 500 ? det.substring(0, 500) + '...' : det}</pre>` : ''}
+                            </div>
+                        `;
+                    }).join('');
+
+                const modalPrevio = document.getElementById('modal-historial-persona');
+                if (modalPrevio) modalPrevio.remove();
+
+                const modal = document.createElement('div');
+                modal.id = 'modal-historial-persona';
+                modal.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 9999; padding: 1rem;';
+                modal.innerHTML = `
+                    <div style="background: #f8fafc; border-radius: 12px; max-width: 720px; width: 100%; max-height: 85vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 20px 50px rgba(0,0,0,0.25);">
+                        <div style="padding: 1rem 1.25rem; background: #fff; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center;">
+                            <div>
+                                <h3 style="margin: 0; font-size: 1.1rem;">🕒 Historial unificado — ${p.nombre || 'Sin nombre'} (#${p.id || personaId})</h3>
+                                <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.25rem;">
+                                    ${p.email ? `📧 ${p.email} · ` : ''}${p.telefono ? `📞 ${p.telefono} · ` : ''}${interacciones.length} interacción(es)
+                                </div>
+                            </div>
+                            <button class="btn btn-outline" onclick="document.getElementById('modal-historial-persona').remove()" style="padding: 4px 10px;">✕</button>
+                        </div>
+                        <div style="padding: 1rem 1.25rem; overflow-y: auto;">
+                            ${itemsHtml}
+                        </div>
+                    </div>
+                `;
+                modal.addEventListener('click', (e) => {
+                    if (e.target === modal) modal.remove();
+                });
+                document.body.appendChild(modal);
+            } catch (err) {
+                console.error('Error cargando historial:', err);
+                mostrarToast('❌ Error al cargar historial unificado', 'error');
+            }
         }
 
         function filtrarContactosWeb(termino) {

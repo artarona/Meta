@@ -264,7 +264,9 @@ def crear_cita(user_id, nombre, telefono, fecha, hora, propiedad_id, email=None,
                     telefono=telefono,
                     nombre=nombre,
                     accion="cita_agendada",
-                    detalles=f"Cita agendada para {fecha} {hora} - Propiedad ID: {propiedad_id} - Email: {email}"
+                    detalles=f"Cita agendada para {fecha} {hora} - Propiedad ID: {propiedad_id} - Email: {email}",
+                    persona_id=persona_id,
+                    propiedad_id=propiedad_id
                 )
             except Exception as e:
                 log(f"⚠️ Error registrando lead: {e}", "WARNING")

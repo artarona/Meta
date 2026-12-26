@@ -201,6 +201,17 @@ def init_db(conn):
                 updated_at TIMESTAMP DEFAULT NOW()
             );
 
+            CREATE TABLE IF NOT EXISTS core.barrios_datos (
+                id SERIAL PRIMARY KEY,
+                barrio VARCHAR(100) NOT NULL,
+                tipo_dato VARCHAR(30) NOT NULL,
+                clave VARCHAR(120) NOT NULL,
+                payload JSONB NOT NULL,
+                updated_at TIMESTAMP DEFAULT NOW(),
+                UNIQUE (barrio, tipo_dato, clave)
+            );
+            CREATE INDEX IF NOT EXISTS idx_barrios_datos_tipo ON core.barrios_datos (tipo_dato);
+
             CREATE SCHEMA IF NOT EXISTS dante;
             CREATE TABLE IF NOT EXISTS dante.formularios (
                 id SERIAL PRIMARY KEY,
@@ -316,7 +327,7 @@ def init_db(conn):
         return False
 
 
-def guardar_en_postgresql(telefono, nombre, accion, detalles="", persona_id=None):
+def guardar_en_postgresql(telefono, nombre, accion, detalles="", persona_id=None, propiedad_id=None, propiedad_titulo=None):
     """Guardar lead en crm.leads. Si no viene persona_id, hace upsert por teléfono."""
     with db_session() as conn:
         if not conn:
@@ -325,12 +336,6 @@ def guardar_en_postgresql(telefono, nombre, accion, detalles="", persona_id=None
             log(f"🔄 Iniciando guardado en DB: Tel: {telefono}, Acción: {accion}", user_id=telefono)
             cursor = conn.cursor()
 
-            # ✅ NUEVO: Asegurar persona antes de insertar el lead
-            if persona_id is None and telefono and nombre:
-                # Llamar fuera de la conexión actual para no mezclar transacciones
-                pass  # se hace después, en la misma transacción, sin cerrar conn
-
-            # ✅ NUEVO: Upsert persona dentro de la misma transacción
             # ✅ Upsert persona dentro de la misma transacción (con CASE para no perder nombres reales)
             if persona_id is None and telefono:
                 nombre_limpio = (nombre or '').strip() or f'Cliente {str(telefono)[-4:]}'
@@ -354,12 +359,25 @@ def guardar_en_postgresql(telefono, nombre, accion, detalles="", persona_id=None
                 persona_id = row[0]
                 log(f"✅ guardar_en_postgresql: persona_id={persona_id}, tel={telefono}, nombre={nombre_limpio}")
 
-            # ✅ INSERT con persona_id y schema explícito
+            # Validar FK opcional de crm.leads.propiedad_id -> core.propiedades(id_temporal)
+            prop_id_fk = None
+            if propiedad_id:
+                cursor.execute(
+                    "SELECT id_temporal FROM core.propiedades WHERE id_temporal = %s LIMIT 1",
+                    (str(propiedad_id),)
+                )
+                prop_row = cursor.fetchone()
+                if prop_row:
+                    prop_id_fk = prop_row[0]
+                else:
+                    log(f"⚠️ Propiedad id_temporal='{propiedad_id}' no existe en core.propiedades; crm.leads.propiedad_id quedará NULL", "WARNING")
+
+            # ✅ INSERT con persona_id, propiedad_id, propiedad_titulo y schema explícito
             cursor.execute("""
-                INSERT INTO crm.leads (persona_id, telefono, nombre, accion, detalles, fuente, fecha)
-                VALUES (%s, %s, %s, %s, %s, 'whatsapp', NOW())
+                INSERT INTO crm.leads (persona_id, telefono, nombre, propiedad_id, propiedad_titulo, accion, detalles, fuente, fecha)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, 'whatsapp', NOW())
                 RETURNING id
-            """, (persona_id, telefono, nombre, accion, detalles))
+            """, (persona_id, telefono, nombre, prop_id_fk, propiedad_titulo, accion, detalles))
             lead_id = cursor.fetchone()[0]
             conn.commit()
             log(f"✅ Lead guardado en crm.leads - ID: {lead_id}, persona_id: {persona_id}", user_id=telefono)
@@ -644,7 +662,9 @@ def registrar_lead(user_id, propiedad_id, accion, detalle=""):
             telefono=user_id,
             nombre=nombre_cliente,
             accion=accion,
-            detalles=detalles_completos
+            detalles=detalles_completos,
+            propiedad_id=propiedad_id,
+            propiedad_titulo=nombre_propiedad if nombre_propiedad != "Propiedad desconocida" else None
         )
         
         if lead_id_pg:
@@ -1142,5 +1162,180 @@ def vincular_persona_a_conversacion_y_leads(conversacion_id, persona_id, telefon
         if conn: conn.rollback()
     finally:
         if owns_conn and conn: conn.close()
+
+
+# ============================================================
+# PERSISTENCIA UNIFICADA DE BARRIOS Y MERCADO (core.barrios_datos)
+# ============================================================
+
+def deduplicar_propiedades_scraping(scraped_data):
+    """Elimina propiedades duplicadas (por url, o titulo+direccion+precio) dentro de un payload de scraping."""
+    if not isinstance(scraped_data, dict):
+        return scraped_data
+    data_block = scraped_data.get('data')
+    if not isinstance(data_block, dict):
+        return scraped_data
+    props = data_block.get('properties')
+    if not isinstance(props, list):
+        return scraped_data
+
+    vistos = set()
+    unicas = []
+    for p in props:
+        if not isinstance(p, dict):
+            continue
+        clave = (p.get('url') or '').strip().lower()
+        if not clave:
+            clave = f"{str(p.get('title', '')).strip().lower()}|{str(p.get('address', '')).strip().lower()}|{p.get('price')}"
+        if clave in vistos:
+            continue
+        vistos.add(clave)
+        unicas.append(p)
+
+    data_block['properties'] = unicas
+    data_block['sample_size'] = len(unicas)
+    return scraped_data
+
+
+def asegurar_tabla_barrios_datos(conn=None):
+    """Crea la tabla core.barrios_datos si no existe (idempotente)."""
+    owns_conn = conn is None
+    try:
+        if owns_conn:
+            conn = get_db_connection()
+        if not conn:
+            return False
+        cursor = conn.cursor()
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS core.barrios_datos (
+                id SERIAL PRIMARY KEY,
+                barrio VARCHAR(100) NOT NULL,
+                tipo_dato VARCHAR(30) NOT NULL,
+                clave VARCHAR(120) NOT NULL,
+                payload JSONB NOT NULL,
+                updated_at TIMESTAMP DEFAULT NOW(),
+                UNIQUE (barrio, tipo_dato, clave)
+            );
+            CREATE INDEX IF NOT EXISTS idx_barrios_datos_tipo ON core.barrios_datos (tipo_dato);
+        """)
+        conn.commit()
+        cursor.close()
+        return True
+    except Exception as e:
+        log(f"❌ Error asegurando core.barrios_datos: {e}", "ERROR")
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return False
+    finally:
+        if owns_conn and conn:
+            conn.close()
+
+
+def upsert_barrio_dato(barrio, tipo_dato, clave, payload, conn=None):
+    """Inserta o actualiza un registro en core.barrios_datos."""
+    if not barrio or not tipo_dato or not clave:
+        return False
+    barrio_norm = str(barrio).strip().lower()
+    tipo_norm = str(tipo_dato).strip().lower()
+    clave_norm = str(clave).strip().lower()
+    owns_conn = conn is None
+    try:
+        if owns_conn:
+            conn = get_db_connection()
+        if not conn:
+            return False
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO core.barrios_datos (barrio, tipo_dato, clave, payload, updated_at)
+            VALUES (%s, %s, %s, %s::jsonb, NOW())
+            ON CONFLICT (barrio, tipo_dato, clave) DO UPDATE SET
+                payload = EXCLUDED.payload,
+                updated_at = NOW()
+        """, (barrio_norm, tipo_norm, clave_norm, json.dumps(payload, ensure_ascii=False)))
+        conn.commit()
+        cursor.close()
+        return True
+    except Exception as e:
+        log(f"❌ Error en upsert_barrio_dato({barrio_norm}, {tipo_norm}, {clave_norm}): {e}", "ERROR")
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return False
+    finally:
+        if owns_conn and conn:
+            conn.close()
+
+
+def obtener_barrios_datos(tipo_dato, barrio=None, clave=None, conn=None):
+    """Devuelve filas [(barrio, clave, payload, updated_at), ...] desde core.barrios_datos."""
+    owns_conn = conn is None
+    try:
+        if owns_conn:
+            conn = get_db_connection()
+        if not conn:
+            return None
+        cursor = conn.cursor()
+        conditions = ["tipo_dato = %s"]
+        params = [str(tipo_dato).strip().lower()]
+        if barrio:
+            conditions.append("barrio = %s")
+            params.append(str(barrio).strip().lower())
+        if clave:
+            conditions.append("clave = %s")
+            params.append(str(clave).strip().lower())
+        sql = f"""
+            SELECT barrio, clave, payload, updated_at
+            FROM core.barrios_datos
+            WHERE {' AND '.join(conditions)}
+            ORDER BY updated_at DESC, barrio ASC
+        """
+        cursor.execute(sql, tuple(params))
+        rows = cursor.fetchall()
+        cursor.close()
+        return rows
+    except Exception as e:
+        log(f"⚠️ Error leyendo core.barrios_datos ({tipo_dato}): {e}", "WARNING")
+        return None
+    finally:
+        if owns_conn and conn:
+            conn.close()
+
+
+def eliminar_barrio_dato(barrio, tipo_dato='entorno', clave='general', conn=None):
+    """Elimina un registro de core.barrios_datos. Devuelve True si borró fila."""
+    if not barrio:
+        return False
+    owns_conn = conn is None
+    try:
+        if owns_conn:
+            conn = get_db_connection()
+        if not conn:
+            return False
+        cursor = conn.cursor()
+        cursor.execute("""
+            DELETE FROM core.barrios_datos
+            WHERE barrio = %s AND tipo_dato = %s AND clave = %s
+            RETURNING id
+        """, (str(barrio).strip().lower(), str(tipo_dato).strip().lower(), str(clave).strip().lower()))
+        deleted = cursor.fetchone() is not None
+        conn.commit()
+        cursor.close()
+        return deleted
+    except Exception as e:
+        log(f"❌ Error eliminando core.barrios_datos ({barrio}): {e}", "ERROR")
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return False
+    finally:
+        if owns_conn and conn:
+            conn.close()
 
 

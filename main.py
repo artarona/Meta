@@ -2069,36 +2069,62 @@ def get_barrios_disponibles():
 
 @app.route('/api/barrios', methods=['GET'])
 def obtener_barrios():
-    """Obtener datos de barrios (gastronomía, servicios financieros, etc.)"""
+    """Obtener datos de barrios desde core.barrios_datos (fallback: entorno.json / GASTRONOMY_DATA)."""
     key = request.args.get('key')
-    
+    if key != ADMIN_ACCESS_KEY:
+        return jsonify({"error": "Unauthorized"}), 403
+
     try:
-        # Combinar datos de gastronomía y servicios financieros
-        barrios = {}
-        
-        # Agregar datos de gastronomía
-        for barrio, data in GASTRONOMY_DATA.items():
-            if barrio not in barrios:
-                barrios[barrio] = {}
-            barrios[barrio]['gastronomy'] = data
-        
-        # Agregar datos de servicios financieros
-        for barrio, data in FINANCIAL_DATA.items():
-            if barrio not in barrios:
-                barrios[barrio] = {}
-            barrios[barrio]['financial'] = data
-        
+        from database import obtener_barrios_datos
         barrios_list = []
-        for barrio, data in barrios.items():
-            barrios_list.append({
-                "nombre": barrio,
-                "fecha_actualizacion": datetime.now().isoformat(),
-                "actualizado_por": "sistema",
-                "datos": data
-            })
-            
+        fuente = 'postgresql'
+
+        rows = obtener_barrios_datos('entorno')
+        if rows:
+            for barrio_key, _clave, payload, updated_at in rows:
+                datos = payload if isinstance(payload, dict) else {}
+                barrios_list.append({
+                    "nombre": barrio_key,
+                    "display": datos.get("nombre") or barrio_key.title(),
+                    "fecha_actualizacion": updated_at.isoformat() if updated_at else datos.get("fecha_actualizacion"),
+                    "actualizado_por": "ia" if datos.get("generado_por_ia") else "admin",
+                    "datos": datos
+                })
+        else:
+            entorno_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "entorno.json")
+            if os.path.exists(entorno_path):
+                fuente = 'entorno.json'
+                with open(entorno_path, 'r', encoding='utf-8') as f:
+                    entorno = json.load(f)
+                for barrio_key, datos in entorno.items():
+                    if isinstance(datos, dict):
+                        barrios_list.append({
+                            "nombre": barrio_key,
+                            "display": datos.get("nombre") or barrio_key.title(),
+                            "fecha_actualizacion": datos.get("fecha_actualizacion"),
+                            "actualizado_por": "ia" if datos.get("generado_por_ia") else "admin",
+                            "datos": datos
+                        })
+            else:
+                fuente = 'memoria'
+                barrios = {}
+                for barrio, data in GASTRONOMY_DATA.items():
+                    barrios.setdefault(barrio, {})['gastronomy'] = data
+                for barrio, data in FINANCIAL_DATA.items():
+                    barrios.setdefault(barrio, {})['financial'] = data
+                for barrio, data in barrios.items():
+                    barrios_list.append({
+                        "nombre": barrio,
+                        "display": barrio.title(),
+                        "fecha_actualizacion": None,
+                        "actualizado_por": "sistema",
+                        "datos": data
+                    })
+
+        barrios_list.sort(key=lambda b: b['nombre'])
         return jsonify({
             "success": True,
+            "fuente": fuente,
             "barrios": barrios_list,
             "total": len(barrios_list),
             "timestamp": datetime.now().isoformat()
@@ -2108,54 +2134,242 @@ def obtener_barrios():
         return jsonify({"error": str(e)}), 500
 
 
+@app.route('/api/barrios', methods=['POST'])
+def crear_barrio():
+    """Crea o actualiza un barrio en core.barrios_datos (tipo_dato='entorno')."""
+    key = request.args.get('key')
+    if key != ADMIN_ACCESS_KEY:
+        return jsonify({"error": "Unauthorized"}), 403
+    try:
+        from database import asegurar_tabla_barrios_datos, upsert_barrio_dato
+        data = request.json or {}
+        nombre = str(data.get('nombre') or '').strip().lower()
+        if not nombre:
+            return jsonify({"success": False, "error": "El nombre del barrio es obligatorio"}), 400
+        payload = data.get('datos') if isinstance(data.get('datos'), dict) else dict(data)
+        payload.setdefault('nombre', data.get('nombre') or nombre.title())
+        payload['fecha_actualizacion'] = datetime.now().strftime('%Y-%m-%d')
+        asegurar_tabla_barrios_datos()
+        ok = upsert_barrio_dato(nombre, 'entorno', 'general', payload)
+        if not ok:
+            return jsonify({"success": False, "error": "No se pudo guardar en PostgreSQL"}), 500
+        return jsonify({"success": True, "nombre": nombre, "datos": payload}), 201
+    except Exception as e:
+        logger.error(f"Error creando barrio: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@app.route('/api/barrios/generate-json', methods=['GET'])
+def generar_entorno_json_endpoint():
+    """Exporta entorno.json desde core.barrios_datos (fallback: entorno.json local)."""
+    key = request.args.get('key')
+    if key != ADMIN_ACCESS_KEY:
+        return jsonify({"error": "Unauthorized"}), 403
+    try:
+        from database import obtener_barrios_datos
+        rows = obtener_barrios_datos('entorno')
+        if rows:
+            entorno = {barrio_key: payload for barrio_key, _clave, payload, _upd in rows}
+            output = BytesIO(json.dumps(entorno, ensure_ascii=False, indent=2).encode('utf-8'))
+            output.seek(0)
+            return send_file(
+                output,
+                mimetype='application/json',
+                as_attachment=True,
+                download_name='entorno.json'
+            )
+        entorno_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "entorno.json")
+        if os.path.exists(entorno_path):
+            return send_file(
+                entorno_path,
+                mimetype='application/json',
+                as_attachment=True,
+                download_name='entorno.json'
+            )
+        return jsonify({"error": "No hay datos de barrios disponibles"}), 404
+    except Exception as e:
+        logger.error(f"Error generando entorno.json: {e}")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/barrios/<string:nombre>', methods=['GET'])
+def obtener_barrio_detalle(nombre):
+    """Obtiene los datos de entorno de un barrio específico."""
+    key = request.args.get('key')
+    if key != ADMIN_ACCESS_KEY:
+        return jsonify({"error": "Unauthorized"}), 403
+    try:
+        from database import obtener_barrios_datos
+        nombre_norm = nombre.strip().lower()
+        rows = obtener_barrios_datos('entorno', barrio=nombre_norm, clave='general')
+        if rows:
+            b_key, _clave, payload, updated_at = rows[0]
+            return jsonify({
+                "success": True,
+                "nombre": b_key,
+                "datos": payload,
+                "fecha_actualizacion": updated_at.isoformat() if updated_at else None
+            })
+        entorno_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "entorno.json")
+        if os.path.exists(entorno_path):
+            with open(entorno_path, 'r', encoding='utf-8') as f:
+                entorno = json.load(f)
+            if nombre_norm in entorno:
+                return jsonify({"success": True, "nombre": nombre_norm, "datos": entorno[nombre_norm]})
+        return jsonify({"success": False, "error": "Barrio no encontrado"}), 404
+    except Exception as e:
+        logger.error(f"Error obteniendo barrio {nombre}: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@app.route('/api/barrios/<string:nombre>', methods=['PUT'])
+def actualizar_barrio(nombre):
+    """Actualiza los datos de entorno de un barrio en core.barrios_datos."""
+    key = request.args.get('key')
+    if key != ADMIN_ACCESS_KEY:
+        return jsonify({"error": "Unauthorized"}), 403
+    try:
+        from database import asegurar_tabla_barrios_datos, upsert_barrio_dato
+        nombre_norm = nombre.strip().lower()
+        data = request.json or {}
+        payload = data.get('datos') if isinstance(data.get('datos'), dict) else dict(data)
+        payload.setdefault('nombre', nombre.title())
+        payload['fecha_actualizacion'] = datetime.now().strftime('%Y-%m-%d')
+        asegurar_tabla_barrios_datos()
+        ok = upsert_barrio_dato(nombre_norm, 'entorno', 'general', payload)
+        if not ok:
+            return jsonify({"success": False, "error": "No se pudo actualizar en PostgreSQL"}), 500
+        return jsonify({"success": True, "nombre": nombre_norm, "datos": payload})
+    except Exception as e:
+        logger.error(f"Error actualizando barrio {nombre}: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@app.route('/api/barrios/<string:nombre>', methods=['DELETE'])
+def eliminar_barrio(nombre):
+    """Elimina un barrio de core.barrios_datos (tipo_dato='entorno')."""
+    key = request.args.get('key')
+    if key != ADMIN_ACCESS_KEY:
+        return jsonify({"error": "Unauthorized"}), 403
+    try:
+        from database import eliminar_barrio_dato
+        deleted = eliminar_barrio_dato(nombre.strip().lower(), 'entorno', 'general')
+        if not deleted:
+            return jsonify({"success": False, "error": "Barrio no encontrado en PostgreSQL"}), 404
+        return jsonify({"success": True, "message": f"Barrio '{nombre}' eliminado"})
+    except Exception as e:
+        logger.error(f"Error eliminando barrio {nombre}: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@app.route('/api/barrios/<string:nombre>/regenerate', methods=['POST'])
+def regenerar_barrio(nombre):
+    """Actualiza marca de revisión de un barrio (placeholder si no hay generador IA configurado)."""
+    key = request.args.get('key')
+    if key != ADMIN_ACCESS_KEY:
+        return jsonify({"error": "Unauthorized"}), 403
+    try:
+        from database import obtener_barrios_datos, upsert_barrio_dato
+        nombre_norm = nombre.strip().lower()
+        rows = obtener_barrios_datos('entorno', barrio=nombre_norm, clave='general')
+        if not rows:
+            return jsonify({"success": False, "error": "Barrio no encontrado en PostgreSQL"}), 404
+        payload = rows[0][2] if isinstance(rows[0][2], dict) else {}
+        payload['fecha_actualizacion'] = datetime.now().strftime('%Y-%m-%d')
+        upsert_barrio_dato(nombre_norm, 'entorno', 'general', payload)
+        return jsonify({"success": True, "nombre": nombre_norm, "datos": payload, "message": "Fecha de actualización renovada"})
+    except Exception as e:
+        logger.error(f"Error regenerando barrio {nombre}: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 @app.route('/api/market/status', methods=['GET'])
 def obtener_market_status():
-    """Obtener estado y metadatos del archivo de market stats"""
+    """Obtener estado y metadatos del último scraping (DB primero, fallback scraping.json)."""
     key = request.args.get('key')
+    if key != ADMIN_ACCESS_KEY:
+        return jsonify({"error": "Unauthorized"}), 403
+
+    zona = (request.args.get('zona') or '').strip().lower() or None
+    operacion = (request.args.get('operacion') or '').strip().lower()
+    tipo = (request.args.get('tipo') or '').strip().lower()
+    clave = f"{operacion}_{tipo}" if operacion and tipo else None
+
+    try:
+        from database import obtener_barrios_datos
+        rows = obtener_barrios_datos('scraping', barrio=zona, clave=clave)
+        if rows:
+            barrio_key, clave_row, payload, updated_at = rows[0]
+            data_block = payload.get('data', {}) if isinstance(payload, dict) else {}
+            return jsonify({
+                "exists": True,
+                "fuente": "postgresql",
+                "zone": barrio_key,
+                "clave": clave_row,
+                "sample_size": data_block.get('sample_size', 0),
+                "last_update": updated_at.isoformat() if updated_at else payload.get('scraping_timestamp'),
+                "size_kb": round(len(json.dumps(payload)) / 1024, 2)
+            })
+    except Exception as e:
+        logger.error(f"Error obteniendo estado market de DB: {e}")
+
     file_path = "scraping.json"
     exists = os.path.exists(file_path)
-    
     status = {
         "exists": exists,
+        "fuente": "scraping.json",
         "last_update": None,
         "size_kb": 0
     }
-    
     if exists:
         try:
             mtime = os.path.getmtime(file_path)
             status["last_update"] = datetime.fromtimestamp(mtime).isoformat()
             status["size_kb"] = round(os.path.getsize(file_path) / 1024, 2)
-            
-            # Leer metadata si existe para el frontend
             with open(file_path, 'r', encoding='utf-8') as f:
                 data = json.load(f)
-                if 'metadata' in data:
-                    status['metadata'] = data['metadata']
-                    status['zone'] = data['metadata'].get('zone', 'Desconocida')
-                    status['sample_size'] = data['metadata'].get('sample_size', 0)
+                status['zone'] = data.get('zone', data.get('metadata', {}).get('zone', 'Desconocida'))
+                status['sample_size'] = data.get('data', {}).get('sample_size', data.get('metadata', {}).get('sample_size', 0))
         except Exception as e:
             logger.error(f"Error obteniendo estado de market: {e}")
-    
     return jsonify(status)
 
 
 @app.route('/api/market/stats', methods=['GET'])
 def obtener_market_stats():
-    """Obtener estadísticas de mercado desde el archivo JSON generado por el scraper"""
+    """Obtener estadísticas de mercado desde core.barrios_datos (fallback: scraping.json)."""
     key = request.args.get('key')
+    if key != ADMIN_ACCESS_KEY:
+        return jsonify({"error": "Unauthorized"}), 403
+
+    zona = (request.args.get('zona') or '').strip().lower() or None
+    operacion = (request.args.get('operacion') or '').strip().lower()
+    tipo = (request.args.get('tipo') or '').strip().lower()
+    clave = f"{operacion}_{tipo}" if operacion and tipo else None
+
+    try:
+        from database import obtener_barrios_datos
+        rows = obtener_barrios_datos('scraping', barrio=zona, clave=clave)
+        if rows:
+            data = rows[0][2] if isinstance(rows[0][2], dict) else {}
+            data['success'] = True
+            data['fuente'] = 'postgresql'
+            return jsonify(data)
+    except Exception as e:
+        logger.error(f"Error leyendo market stats de DB: {e}")
+
     file_path = "scraping.json"
-    
     if not os.path.exists(file_path):
         return jsonify({
             "success": False,
             "error": "No hay datos de mercado disponibles. Ejecuta el scraping primero."
         }), 404
-    
+
     try:
         with open(file_path, 'r', encoding='utf-8') as f:
             data = json.load(f)
             data['success'] = True
+            data['fuente'] = 'scraping.json'
         return jsonify(data)
     except Exception as e:
         logger.error(f"Error leyendo datos de mercado: {e}")
@@ -2226,8 +2440,33 @@ def run_market_scrape_endpoint():
         
         with open(output_path, 'r', encoding='utf-8') as f:
             scraped_data = json.load(f)
-        
+
+        # Deduplicar propiedades por URL y persistir en core.barrios_datos
+        from database import asegurar_tabla_barrios_datos, upsert_barrio_dato, deduplicar_propiedades_scraping
+        scraped_data = deduplicar_propiedades_scraping(scraped_data)
         sample_size = scraped_data.get('data', {}).get('sample_size', 0)
+
+        try:
+            clave_scraping = f"{operacion}_{tipo}"
+            asegurar_tabla_barrios_datos()
+            upsert_barrio_dato(zona, 'scraping', clave_scraping, scraped_data)
+            if sample_size > 0:
+                stats = scraped_data.get('data', {}).get('statistics', {})
+                avg_m2 = stats.get('average_price_per_m2')
+                if avg_m2:
+                    upsert_barrio_dato(zona, 'precios', clave_scraping, {
+                        "zona": zona,
+                        "operacion": operacion,
+                        "tipo": tipo,
+                        "fecha": scraped_data.get('scraping_timestamp') or datetime.now().isoformat(),
+                        "precio_usado_m2": avg_m2,
+                        "precio_nuevo_m2": stats.get('max_price_per_m2') or avg_m2,
+                        "cantidad_usados": sample_size,
+                        "cantidad_nuevos": 0
+                    })
+            log(f"✅ Scraping persistido en core.barrios_datos: {zona} ({clave_scraping})")
+        except Exception as db_err:
+            log(f"⚠️ No se pudo persistir scraping en DB: {db_err}", "WARNING")
         
         if sample_size > 0:
             log(f"✅ Scraping exitoso: {sample_size} propiedades")
@@ -3668,6 +3907,95 @@ def delete_contacto_web(persona_id):
         log(f"❌ Error en delete contacto web: {e}", "ERROR")
         return jsonify({"error": str(e)}), 500
 
+@app.route("/api/personas/<int:persona_id>/historial", methods=["GET"])
+def get_persona_historial(persona_id):
+    """Historial unificado de una persona usando la vista core.interacciones."""
+    key = request.args.get('key')
+    if key != ADMIN_ACCESS_KEY:
+        return jsonify({"error": "Unauthorized"}), 403
+
+    try:
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({"error": "DB no disponible", "interacciones": []}), 500
+
+        cursor = conn.cursor()
+
+        cursor.execute("""
+            SELECT id, nombre, email, telefono, origen, notas, created_at, updated_at
+            FROM core.personas
+            WHERE id = %s
+        """, (persona_id,))
+        p_row = cursor.fetchone()
+        if not p_row:
+            cursor.close()
+            conn.close()
+            return jsonify({"error": "Persona no encontrada"}), 404
+
+        persona = {
+            'id': p_row[0],
+            'nombre': p_row[1] or '',
+            'email': p_row[2] or '',
+            'telefono': p_row[3] or '',
+            'origen': p_row[4] or '',
+            'notas': p_row[5] or '',
+            'created_at': p_row[6].isoformat() if p_row[6] else None,
+            'updated_at': p_row[7].isoformat() if p_row[7] else None
+        }
+
+        cursor.execute("""
+            SELECT EXISTS (
+                SELECT FROM information_schema.views
+                WHERE table_schema = 'core' AND table_name = 'interacciones'
+            )
+        """)
+        vista_existe = cursor.fetchone()[0]
+        if not vista_existe:
+            cursor.close()
+            conn.close()
+            return jsonify({
+                "persona": persona,
+                "interacciones": [],
+                "total": 0,
+                "message": "Vista core.interacciones no creada aún"
+            }), 200
+
+        cursor.execute("""
+            SELECT tipo, canal, referencia_id, fecha, propiedad_id,
+                   contexto_1, contexto_2, detalle
+            FROM core.interacciones
+            WHERE persona_id = %s
+            ORDER BY fecha DESC
+            LIMIT 200
+        """, (persona_id,))
+
+        interacciones = []
+        for row in cursor.fetchall():
+            interacciones.append({
+                'tipo': row[0],
+                'canal': row[1],
+                'referencia_id': row[2],
+                'fecha': row[3].isoformat() if row[3] else None,
+                'propiedad_id': row[4],
+                'contexto_1': row[5],
+                'contexto_2': row[6],
+                'detalle': row[7]
+            })
+
+        cursor.close()
+        conn.close()
+        return jsonify({
+            "persona": persona,
+            "interacciones": interacciones,
+            "total": len(interacciones)
+        })
+    except Exception as e:
+        log(f"❌ Error en /api/personas/{persona_id}/historial: {e}", "ERROR")
+        import traceback
+        log(traceback.format_exc(), "ERROR")
+        return jsonify({"error": str(e), "interacciones": []}), 500
+
+
 @app.route("/api/consultas-chat", methods=["GET"])
 def get_consultas_chat():
     """Lee las consultas del chat IA desde dante.consultas_chat (con notas internas)"""
@@ -3975,39 +4303,47 @@ def exportar_unificado_multihoja():
 @app.route("/api/market/precios-barrios", methods=["GET"])
 def get_precios_barrios():
     """
-    Devuelve el precios_barrios.json con precios separados en USADO y NUEVO
-    para cada zona/operación/tipo. Elimina valores extremos.
+    Devuelve precios por barrio desde core.barrios_datos (tipo_dato='precios'),
+    con fallback automático a precios_barrios.json.
     """
     key = request.args.get('key')
     if key != ADMIN_ACCESS_KEY:
         return jsonify({"error": "Unauthorized"}), 403
-    
-    file_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "precios_barrios.json")
-    
-    if not os.path.exists(file_path):
-        log(f"⚠️ precios_barrios.json no encontrado en {file_path}", "WARNING")
-        return jsonify({"success": False, "error": "Archivo no encontrado", "data": {}}), 404
-    
+
     try:
-        with open(file_path, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-        
+        from database import obtener_barrios_datos
+        data = {}
+        fuente = 'postgresql'
+
+        rows = obtener_barrios_datos('precios')
+        if rows:
+            for barrio_key, clave, payload, _upd in rows:
+                if isinstance(payload, dict):
+                    data[f"{barrio_key}_{clave}"] = payload
+        else:
+            fuente = 'precios_barrios.json'
+            file_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "precios_barrios.json")
+            if not os.path.exists(file_path):
+                log(f"⚠️ precios_barrios.json no encontrado en {file_path}", "WARNING")
+                return jsonify({"success": False, "error": "Archivo no encontrado", "data": {}}), 404
+            with open(file_path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+
         total_registros = len(data)
-        
-        # Estadísticas: cuántas zonas, operaciones y tipos únicos
         zonas = set()
         operaciones = set()
         tipos = set()
-        for key_item, item in data.items():
+        for _k, item in data.items():
             if isinstance(item, dict):
                 zonas.add(item.get('zona', ''))
                 operaciones.add(item.get('operacion', ''))
                 tipos.add(item.get('tipo', ''))
-        
-        log(f"✅ precios_barrios.json leído: {total_registros} registros | {len(zonas)} zonas | {len(operaciones)} operaciones | {len(tipos)} tipos")
-        
+
+        log(f"✅ Precios barrios ({fuente}): {total_registros} registros | {len(zonas)} zonas")
+
         return jsonify({
             "success": True,
+            "fuente": fuente,
             "total_registros": total_registros,
             "total_zonas": len(zonas),
             "total_operaciones": len(operaciones),
@@ -4016,7 +4352,7 @@ def get_precios_barrios():
             "timestamp": datetime.now().isoformat()
         })
     except Exception as e:
-        log(f"❌ Error leyendo precios_barrios.json: {e}", "ERROR")
+        log(f"❌ Error leyendo precios de barrios: {e}", "ERROR")
         import traceback
         log(traceback.format_exc(), "ERROR")
         return jsonify({"success": False, "error": str(e), "data": {}}), 500
