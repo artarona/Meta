@@ -2802,8 +2802,12 @@
             ordenadas.forEach(c => {
                 const fecha = new Date(c.created_at);
 
+                const mismaPersona = actual
+                    && (actual.persona_id === c.persona_id
+                        || (!actual.persona_id && c.persona_id));
+
                 const mismaConversacion = actual
-                    && actual.persona_id === c.persona_id
+                    && mismaPersona
                     && actual.canal === c.canal
                     && (fecha - actual.ultima_fecha) <= VENTANA_CONVERSACION_MS;
 
@@ -2813,6 +2817,15 @@
                     actual.ultima_fecha = fecha;
                     actual.total_consultas++;
                     actual.ultima_consulta = c;
+                    if ((!actual.nombre || actual.nombre === 'Anónimo') && c.nombre && c.nombre !== 'Anónimo') {
+                        actual.nombre = c.nombre;
+                    }
+                    if (!actual.email && c.email) {
+                        actual.email = c.email;
+                    }
+                    if (!actual.persona_id && c.persona_id) {
+                        actual.persona_id = c.persona_id;
+                    }
                 } else {
                     // Nueva conversación
                     actual = {
@@ -2858,6 +2871,9 @@
                     actual.ultima_fecha = fecha;
                     actual.total_acciones++;
                     actual.ultimo_lead = lead;
+                    if ((!actual.nombre || actual.nombre === 'Anónimo') && lead.nombre && lead.nombre !== 'Anónimo') {
+                        actual.nombre = lead.nombre;
+                    }
                 } else {
                     actual = {
                         group_id: lead.id,

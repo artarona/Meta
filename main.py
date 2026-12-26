@@ -3714,13 +3714,21 @@ def get_consultas_chat():
         """)
         
         consultas = []
+        emails_faltantes = set()
         for row in cursor.fetchall():
+            nombre = row[2] or 'Anónimo'
+            email = row[3] or ''
+            mensaje = row[4] or ''
+            if (not row[1] or nombre == 'Anónimo') and '@' in mensaje:
+                match = re.search(r'[\w.+-]+@[\w-]+\.[\w.-]+', mensaje)
+                if match:
+                    emails_faltantes.add(match.group(0).lower())
             consultas.append({
                 'id': row[0],
                 'persona_id': row[1],
-                'nombre': row[2] or 'Anónimo',
-                'email': row[3] or '',
-                'mensaje': row[4] or '',
+                'nombre': nombre,
+                'email': email,
+                'mensaje': mensaje,
                 'respuesta_ia': row[5] or '',
                 'canal': row[6] or '',
                 'search_performed': row[7],
@@ -3729,6 +3737,31 @@ def get_consultas_chat():
                 'notas_admin': row[10] or '',
                 'notas_actualizadas_en': row[11].isoformat() if row[11] else None
             })
+
+        # Fallback: resolver nombre/email desde core.personas si consultas_chat quedó con persona_id=NULL
+        if emails_faltantes:
+            cursor.execute("""
+                SELECT id, nombre, email
+                FROM core.personas
+                WHERE LOWER(email) = ANY(%s)
+            """, (list(emails_faltantes),))
+            personas_por_email = {}
+            for pid, pnombre, pemail in cursor.fetchall():
+                if pemail:
+                    personas_por_email[pemail.lower()] = (pid, pnombre, pemail)
+            for item in consultas:
+                if (not item['persona_id'] or item['nombre'] == 'Anónimo') and '@' in item['mensaje']:
+                    match = re.search(r'[\w.+-]+@[\w-]+\.[\w.-]+', item['mensaje'])
+                    if match:
+                        info = personas_por_email.get(match.group(0).lower())
+                        if info:
+                            pid, pnombre, pemail = info
+                            if not item['persona_id']:
+                                item['persona_id'] = pid
+                            if pnombre:
+                                item['nombre'] = pnombre
+                            if not item['email']:
+                                item['email'] = pemail
         
         cursor.close()
         conn.close()
