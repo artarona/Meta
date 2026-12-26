@@ -371,76 +371,78 @@ def guardar_en_postgresql(telefono, nombre, accion, detalles="", persona_id=None
             return None
 
 
-def obtener_estado_usuario(user_id):
+def obtener_estado_usuario(user_id, conn=None):
     """Obtiene o crea el estado de un usuario (PostgreSQL como fuente primaria)"""
     
     # 1. Intentar desde PostgreSQL (fuente primaria)
-    with db_session() as conn:
-        if conn:
+    def _fetch_from_conn(c):
+        try:
+            cursor = c.cursor()
+            cursor.execute("""
+                SELECT paso, operacion_seleccionada, propiedades_filtradas, 
+                       ultimo_indice_preguntado, nombre_cliente, email_cliente, 
+                       fecha_cita, hora_cita, horarios_disponibles, data, 
+                       tipo_seleccionado, ambientes_seleccionados, timestamp, 
+                       ultima_accion, cita_seleccionada_modificar, citas_para_modificar, 
+                       fecha_cita_actualizacion, hora_cita_actualizacion, cita_id_a_modificar,
+                       platform 
+                FROM crm.user_states WHERE user_id = %s
+            """, (user_id,))
+            return cursor.fetchone()
+        except Exception as e:
+            log(f"⚠️ Error recuperando estado de DB: {e}", "WARNING", user_id=user_id)
+            return None
+
+    res = None
+    if conn:
+        res = _fetch_from_conn(conn)
+    else:
+        with db_session() as new_conn:
+            if new_conn:
+                res = _fetch_from_conn(new_conn)
+
+    if res:
+        def safe_json_loads(data, default):
+            if not data: return default
+            if isinstance(data, (dict, list)): return data
             try:
-                cursor = conn.cursor()
-                cursor.execute("""
-                    SELECT paso, operacion_seleccionada, propiedades_filtradas, 
-                           ultimo_indice_preguntado, nombre_cliente, email_cliente, 
-                           fecha_cita, hora_cita, horarios_disponibles, data, 
-                           tipo_seleccionado, ambientes_seleccionados, timestamp, 
-                           ultima_accion, cita_seleccionada_modificar, citas_para_modificar, 
-                           fecha_cita_actualizacion, hora_cita_actualizacion, cita_id_a_modificar,
-                           platform 
-                    FROM crm.user_states WHERE user_id = %s
-                """, (user_id,))
-                res = cursor.fetchone()
-                if res:
-                    # Función auxiliar para parseo seguro
-                    def safe_json_loads(data, default):
-                        if not data: return default
-                        if isinstance(data, (dict, list)): return data
-                        try:
-                            trimmed = str(data).strip()
-                            if (trimmed.startswith('{') and trimmed.endswith('}')) or (trimmed.startswith('[') and trimmed.endswith(']')):
-                                return json.loads(data)
-                        except:
-                            pass
-                        return default
+                trimmed = str(data).strip()
+                if (trimmed.startswith('{') and trimmed.endswith('}')) or (trimmed.startswith('[') and trimmed.endswith(']')):
+                    return json.loads(data)
+            except:
+                pass
+            return default
 
-                    row_timestamp = res[12] if len(res) > 12 else None
-                    estado = {
-                        'paso': res[0],
-                        'operacion_seleccionada': res[1],
-                        'propiedades_filtradas': safe_json_loads(res[2], []),
-                        'ultimo_indice_preguntado': res[3],
-                        'nombre_cliente': res[4],
-                        'email_cliente': res[5],
-                        'fecha_cita': res[6],
-                        'hora_cita': res[7],
-                        'horarios_disponibles': safe_json_loads(res[8], []),
-                        'data': safe_json_loads(res[9], {}),
-                        'tipo_seleccionado': res[10],
-                        'ambientes_seleccionados': res[11],
-                        'timestamp': row_timestamp if row_timestamp else datetime.now().isoformat(),
-                        'ultima_accion': res[13] if len(res) > 13 else None,
-                        'cita_seleccionada_modificar': safe_json_loads(res[14], {}) if len(res) > 14 else {},
-                        'citas_para_modificar': safe_json_loads(res[15], []) if len(res) > 15 else [],
-                        'fecha_cita_actualizacion': res[16] if len(res) > 16 else None,
-                        'hora_cita_actualizacion': res[17] if len(res) > 17 else None,
-                        'cita_id_a_modificar': res[18] if len(res) > 18 else None,
-                        'platform': res[19] if len(res) > 19 else None
-                    }
-                    
-                    # ✅ ACTUALIZAR CACHÉ CON LOS DATOS FRESCOS DE LA DB
-                    estados_usuarios[user_id] = estado
-                    
-                    if estado.get('platform'):
-                        log(f"📱 Platform recuperado de DB para {user_id}: {estado['platform']}")
-                    
-                    # REPARACIÓN GLOBAL
-                    if not estado['propiedades_filtradas'] and estado['operacion_seleccionada'] == 'todas':
-                        log(f"🔄 [GLOBAL] Recargando propiedades desde cache", user_id=user_id)
-                        estado['propiedades_filtradas'] = cargar_propiedades_cached()
-
-                    return estado
-            except Exception as e:
-                log(f"⚠️ Error recuperando estado de DB: {e}", "WARNING", user_id=user_id)
+        row_timestamp = res[12] if len(res) > 12 else None
+        estado = {
+            'paso': res[0],
+            'operacion_seleccionada': res[1],
+            'propiedades_filtradas': safe_json_loads(res[2], []),
+            'ultimo_indice_preguntado': res[3],
+            'nombre_cliente': res[4],
+            'email_cliente': res[5],
+            'fecha_cita': res[6],
+            'hora_cita': res[7],
+            'horarios_disponibles': safe_json_loads(res[8], []),
+            'data': safe_json_loads(res[9], {}),
+            'tipo_seleccionado': res[10],
+            'ambientes_seleccionados': res[11],
+            'timestamp': row_timestamp if row_timestamp else datetime.now().isoformat(),
+            'ultima_accion': res[13] if len(res) > 13 else None,
+            'cita_seleccionada_modificar': safe_json_loads(res[14], {}) if len(res) > 14 else {},
+            'citas_para_modificar': safe_json_loads(res[15], []) if len(res) > 15 else [],
+            'fecha_cita_actualizacion': res[16] if len(res) > 16 else None,
+            'hora_cita_actualizacion': res[17] if len(res) > 17 else None,
+            'cita_id_a_modificar': res[18] if len(res) > 18 else None,
+            'platform': res[19] if len(res) > 19 else None
+        }
+        estados_usuarios[user_id] = estado
+        if estado.get('platform'):
+            log(f"📱 Platform recuperado de DB para {user_id}: {estado['platform']}")
+        if not estado['propiedades_filtradas'] and estado['operacion_seleccionada'] == 'todas':
+            log(f"🔄 [GLOBAL] Recargando propiedades desde cache", user_id=user_id)
+            estado['propiedades_filtradas'] = cargar_propiedades_cached()
+        return estado
     
     # 2. Fallback a caché en memoria solo si la DB falló
     cached_state = estados_usuarios.get(user_id)
@@ -466,83 +468,88 @@ def obtener_estado_usuario(user_id):
     return estado_nuevo
 
 
-def actualizar_estado_usuario(user_id, estado):
+def actualizar_estado_usuario(user_id, estado, conn=None):
     """Actualiza el estado de un usuario en PostgreSQL y en caché"""
     # Actualizar caché primero
     estados_usuarios[user_id] = estado
-    
-    # Actualizar PostgreSQL
-    with db_session() as conn:
-        if conn:
+
+    def _upsert(c):
+        try:
+            cursor = c.cursor()
+            propiedades_filtradas = json.dumps(estado.get('propiedades_filtradas', []))
+            horarios_disponibles = json.dumps(estado.get('horarios_disponibles', []))
+            data = json.dumps(estado.get('data', {}))
+            cita_seleccionada_modificar = json.dumps(estado.get('cita_seleccionada_modificar', {}))
+            citas_para_modificar = json.dumps(estado.get('citas_para_modificar', []))
+            cursor.execute("""
+                INSERT INTO crm.user_states (
+                    user_id, paso, operacion_seleccionada, propiedades_filtradas,
+                    ultimo_indice_preguntado, nombre_cliente, email_cliente,
+                    fecha_cita, hora_cita, horarios_disponibles, data,
+                    tipo_seleccionado, ambientes_seleccionados, timestamp,
+                    ultima_accion, cita_seleccionada_modificar, citas_para_modificar,
+                    fecha_cita_actualizacion, hora_cita_actualizacion, cita_id_a_modificar,
+                    platform
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (user_id) DO UPDATE SET
+                    paso = EXCLUDED.paso,
+                    operacion_seleccionada = EXCLUDED.operacion_seleccionada,
+                    propiedades_filtradas = EXCLUDED.propiedades_filtradas,
+                    ultimo_indice_preguntado = EXCLUDED.ultimo_indice_preguntado,
+                    nombre_cliente = EXCLUDED.nombre_cliente,
+                    email_cliente = EXCLUDED.email_cliente,
+                    fecha_cita = EXCLUDED.fecha_cita,
+                    hora_cita = EXCLUDED.hora_cita,
+                    horarios_disponibles = EXCLUDED.horarios_disponibles,
+                    data = EXCLUDED.data,
+                    tipo_seleccionado = EXCLUDED.tipo_seleccionado,
+                    ambientes_seleccionados = EXCLUDED.ambientes_seleccionados,
+                    timestamp = EXCLUDED.timestamp,
+                    ultima_accion = EXCLUDED.ultima_accion,
+                    cita_seleccionada_modificar = EXCLUDED.cita_seleccionada_modificar,
+                    citas_para_modificar = EXCLUDED.citas_para_modificar,
+                    fecha_cita_actualizacion = EXCLUDED.fecha_cita_actualizacion,
+                    hora_cita_actualizacion = EXCLUDED.hora_cita_actualizacion,
+                    cita_id_a_modificar = EXCLUDED.cita_id_a_modificar,
+                    platform = EXCLUDED.platform
+            """, (
+                str(user_id),
+                estado.get('paso', 'menu_principal'),
+                estado.get('operacion_seleccionada'),
+                propiedades_filtradas,
+                estado.get('ultimo_indice_preguntado'),
+                estado.get('nombre_cliente'),
+                estado.get('email_cliente'),
+                estado.get('fecha_cita'),
+                estado.get('hora_cita'),
+                horarios_disponibles,
+                data,
+                estado.get('tipo_seleccionado'),
+                estado.get('ambientes_seleccionados'),
+                estado.get('timestamp', datetime.now().isoformat()),
+                estado.get('ultima_accion'),
+                cita_seleccionada_modificar,
+                citas_para_modificar,
+                estado.get('fecha_cita_actualizacion'),
+                estado.get('hora_cita_actualizacion'),
+                estado.get('cita_id_a_modificar'),
+                estado.get('platform')
+            ))
+            c.commit()
+            log(f"✅ Estado persistido en DB (paso: {estado.get('paso')})", user_id=user_id)
+        except Exception as e:
+            log(f"⚠️ Error actualizando estado en DB: {e}", "WARNING", user_id=user_id)
             try:
-                cursor = conn.cursor()
-                
-                # Preparar valores asegurando JSON serializable
-                propiedades_filtradas = json.dumps(estado.get('propiedades_filtradas', []))
-                horarios_disponibles = json.dumps(estado.get('horarios_disponibles', []))
-                data = json.dumps(estado.get('data', {}))
-                cita_seleccionada_modificar = json.dumps(estado.get('cita_seleccionada_modificar', {}))
-                citas_para_modificar = json.dumps(estado.get('citas_para_modificar', []))
-                
-                # ✅ AGREGAR 'platform' a la consulta INSERT/UPDATE
-                cursor.execute("""
-                    INSERT INTO crm.user_states (
-                        user_id, paso, operacion_seleccionada, propiedades_filtradas,
-                        ultimo_indice_preguntado, nombre_cliente, email_cliente,
-                        fecha_cita, hora_cita, horarios_disponibles, data,
-                        tipo_seleccionado, ambientes_seleccionados, timestamp,
-                        ultima_accion, cita_seleccionada_modificar, citas_para_modificar,
-                        fecha_cita_actualizacion, hora_cita_actualizacion, cita_id_a_modificar,
-                        platform
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (user_id) DO UPDATE SET
-                        paso = EXCLUDED.paso,
-                        operacion_seleccionada = EXCLUDED.operacion_seleccionada,
-                        propiedades_filtradas = EXCLUDED.propiedades_filtradas,
-                        ultimo_indice_preguntado = EXCLUDED.ultimo_indice_preguntado,
-                        nombre_cliente = EXCLUDED.nombre_cliente,
-                        email_cliente = EXCLUDED.email_cliente,
-                        fecha_cita = EXCLUDED.fecha_cita,
-                        hora_cita = EXCLUDED.hora_cita,
-                        horarios_disponibles = EXCLUDED.horarios_disponibles,
-                        data = EXCLUDED.data,
-                        tipo_seleccionado = EXCLUDED.tipo_seleccionado,
-                        ambientes_seleccionados = EXCLUDED.ambientes_seleccionados,
-                        timestamp = EXCLUDED.timestamp,
-                        ultima_accion = EXCLUDED.ultima_accion,
-                        cita_seleccionada_modificar = EXCLUDED.cita_seleccionada_modificar,
-                        citas_para_modificar = EXCLUDED.citas_para_modificar,
-                        fecha_cita_actualizacion = EXCLUDED.fecha_cita_actualizacion,
-                        hora_cita_actualizacion = EXCLUDED.hora_cita_actualizacion,
-                        cita_id_a_modificar = EXCLUDED.cita_id_a_modificar,
-                        platform = EXCLUDED.platform
-                """, (
-                    str(user_id),
-                    estado.get('paso', 'menu_principal'),
-                    estado.get('operacion_seleccionada'),
-                    propiedades_filtradas,
-                    estado.get('ultimo_indice_preguntado'),
-                    estado.get('nombre_cliente'),
-                    estado.get('email_cliente'),
-                    estado.get('fecha_cita'),
-                    estado.get('hora_cita'),
-                    horarios_disponibles,
-                    data,
-                    estado.get('tipo_seleccionado'),
-                    estado.get('ambientes_seleccionados'),
-                    estado.get('timestamp', datetime.now().isoformat()),
-                    estado.get('ultima_accion'),
-                    cita_seleccionada_modificar,
-                    citas_para_modificar,
-                    estado.get('fecha_cita_actualizacion'),
-                    estado.get('hora_cita_actualizacion'),
-                    estado.get('cita_id_a_modificar'),
-                    estado.get('platform')  # ✅ AGREGAR platform
-                ))
-                conn.commit()
-                log(f"✅ Estado persistido en DB (paso: {estado.get('paso')})", user_id=user_id)
-            except Exception as e:
-                log(f"⚠️ Error actualizando estado en DB: {e}", "WARNING", user_id=user_id)
+                c.rollback()
+            except Exception:
+                pass
+
+    if conn:
+        _upsert(conn)
+    else:
+        with db_session() as new_conn:
+            if new_conn:
+                _upsert(new_conn)
 
 
 def registrar_lead(user_id, propiedad_id, accion, detalle=""):
@@ -992,7 +999,7 @@ def registrar_mensaje_procesado(message_id):
 # INTEGRACIÓN CON core / crm (personas, conversaciones, mensajes)
 # ============================================================
 
-def upsert_persona(nombre, telefono, origen='whatsapp'):
+def upsert_persona(nombre, telefono, origen='whatsapp', conn=None):
     """
     Crea o actualiza una persona en core.personas.
     Preserva el nombre real si el nuevo nombre es placeholder ('Usuario ...').
@@ -1000,9 +1007,10 @@ def upsert_persona(nombre, telefono, origen='whatsapp'):
     """
     if not telefono:
         return None
-    conn = None
+    owns_conn = conn is None
     try:
-        conn = get_db_connection()
+        if owns_conn:
+            conn = get_db_connection()
         if not conn:
             return None
         cursor = conn.cursor()
@@ -1034,10 +1042,10 @@ def upsert_persona(nombre, telefono, origen='whatsapp'):
         if conn: conn.rollback()
         return None
     finally:
-        if conn: conn.close()
+        if owns_conn and conn: conn.close()
 
 
-def crear_conversacion(user_id, persona_id=None, plataforma='whatsapp'):
+def crear_conversacion(user_id, persona_id=None, plataforma='whatsapp', conn=None):
     """
     Crea o recupera una conversación por user_id en crm.conversaciones.
     Requiere UNIQUE en crm.conversaciones.user_id.
@@ -1045,9 +1053,10 @@ def crear_conversacion(user_id, persona_id=None, plataforma='whatsapp'):
     """
     if not user_id:
         return None
-    conn = None
+    owns_conn = conn is None
     try:
-        conn = get_db_connection()
+        if owns_conn:
+            conn = get_db_connection()
         if not conn:
             return None
         cursor = conn.cursor()
@@ -1068,10 +1077,10 @@ def crear_conversacion(user_id, persona_id=None, plataforma='whatsapp'):
         if conn: conn.rollback()
         return None
     finally:
-        if conn: conn.close()
+        if owns_conn and conn: conn.close()
 
 
-def guardar_mensaje(conversacion_id, direccion, contenido, tipo='texto', metadata=None):
+def guardar_mensaje(conversacion_id, direccion, contenido, tipo='texto', metadata=None, conn=None):
     """
     Registra un mensaje individual en crm.mensajes.
     direccion: 'in' (del usuario) | 'out' (del bot)
@@ -1079,9 +1088,10 @@ def guardar_mensaje(conversacion_id, direccion, contenido, tipo='texto', metadat
     """
     if not conversacion_id:
         return None
-    conn = None
+    owns_conn = conn is None
     try:
-        conn = get_db_connection()
+        if owns_conn:
+            conn = get_db_connection()
         if not conn:
             return None
         cursor = conn.cursor()
@@ -1098,18 +1108,19 @@ def guardar_mensaje(conversacion_id, direccion, contenido, tipo='texto', metadat
         if conn: conn.rollback()
         return None
     finally:
-        if conn: conn.close()
+        if owns_conn and conn: conn.close()
 
 
-def vincular_persona_a_conversacion_y_leads(conversacion_id, persona_id, telefono):
+def vincular_persona_a_conversacion_y_leads(conversacion_id, persona_id, telefono, conn=None):
     """
     Vincula la conversación y todos los leads huérfanos de ese teléfono a la persona.
     """
     if not persona_id or not telefono:
         return
-    conn = None
+    owns_conn = conn is None
     try:
-        conn = get_db_connection()
+        if owns_conn:
+            conn = get_db_connection()
         if not conn:
             return
         cursor = conn.cursor()
@@ -1130,6 +1141,6 @@ def vincular_persona_a_conversacion_y_leads(conversacion_id, persona_id, telefon
         log(f"❌ Error vinculando: {e}", "ERROR")
         if conn: conn.rollback()
     finally:
-        if conn: conn.close()
+        if owns_conn and conn: conn.close()
 
 

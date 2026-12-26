@@ -893,10 +893,12 @@ def _extraer_texto_respuesta(resp):
     return str(resp)
 
 
-def _registrar_consulta_chat_crm(persona_id, mensaje, respuesta, canal):
+def _registrar_consulta_chat_crm(persona_id, mensaje, respuesta, canal, conn=None):
     """Registra IG/FB en dante.consultas_chat para que el CRM las muestre."""
+    owns_conn = conn is None
     try:
-        conn = get_db_connection()
+        if owns_conn:
+            conn = get_db_connection()
         if not conn:
             log(f"⚠️ Sin DB para registrar consulta {canal}", "WARNING")
             return
@@ -917,10 +919,17 @@ def _registrar_consulta_chat_crm(persona_id, mensaje, respuesta, canal):
         new_id = cursor.fetchone()[0]
         conn.commit()
         cursor.close()
-        conn.close()
         log(f"✅ Consulta {canal} guardada en dante.consultas_chat (id={new_id})")
     except Exception as e:
         log(f"⚠️ Error registrando consulta {canal}: {e}", "WARNING")
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+    finally:
+        if owns_conn and conn:
+            conn.close()
 
 
 @app.route("/webhook", methods=["GET", "POST"])
@@ -998,6 +1007,7 @@ def webhook():
                 
                 # ✅ PASO 1: Guardar el platform en el estado del usuario
                 from database import (
+                    db_session,
                     obtener_estado_usuario, 
                     actualizar_estado_usuario,
                     upsert_persona,
@@ -1005,59 +1015,60 @@ def webhook():
                     guardar_mensaje,
                     vincular_persona_a_conversacion_y_leads,
                 )
-                
-                # Crear conversación y registrar mensaje entrante
-                conversacion_id = crear_conversacion(from_id, persona_id=None, plataforma=platform)
-                if conversacion_id and message_text:
-                    guardar_mensaje(conversacion_id, 'in', message_text, 'texto')
-                
-                # Obtener estado del usuario
-                estado_usuario = obtener_estado_usuario(from_id)
-                
-                # Guardar platform si es diferente
-                if estado_usuario.get('platform') != platform:
-                    estado_usuario['platform'] = platform
-                    actualizar_estado_usuario(from_id, estado_usuario)
-                    log(f"📱 Platform guardado en DB para {from_id}: {platform}")
-                
-                # ✅ FIX: Si el bot ya capturó el nombre, hacer upsert y vincular
-                nombre_cliente = estado_usuario.get('nombre_cliente')
-                if 'data' not in estado_usuario or not isinstance(estado_usuario['data'], dict):
-                    estado_usuario['data'] = {}
 
-                # ============================================================
-                # FIX: Para IG/FB, garantizar persona_id desde el 1er mensaje
-                # ============================================================
-                if platform in ('instagram', 'messenger', 'facebook'):
-                    if not estado_usuario['data'].get('persona_id'):
-                        nombre_para_persona = nombre_cliente
-                        if (not nombre_para_persona 
-                            or nombre_para_persona.lower().strip() in ('ninguno', '')):
-                            sufijo = str(from_id)[-6:] if from_id else 'unknown'
-                            nombre_para_persona = f"Usuario {platform.capitalize()} #{sufijo}"
+                # Reutilizar una sola conexión DB para todo el procesamiento de entrada
+                with db_session() as req_conn:
+                    conversacion_id = crear_conversacion(from_id, persona_id=None, plataforma=platform, conn=req_conn)
+                    if conversacion_id and message_text:
+                        guardar_mensaje(conversacion_id, 'in', message_text, 'texto', conn=req_conn)
 
-                        persona_id = upsert_persona(nombre_para_persona, from_id, platform)
+                    # Obtener estado del usuario
+                    estado_usuario = obtener_estado_usuario(from_id, conn=req_conn)
+
+                    # Guardar platform si es diferente
+                    if estado_usuario.get('platform') != platform:
+                        estado_usuario['platform'] = platform
+                        actualizar_estado_usuario(from_id, estado_usuario, conn=req_conn)
+                        log(f"📱 Platform guardado en DB para {from_id}: {platform}")
+
+                    # ✅ FIX: Si el bot ya capturó el nombre, hacer upsert y vincular
+                    nombre_cliente = estado_usuario.get('nombre_cliente')
+                    if 'data' not in estado_usuario or not isinstance(estado_usuario['data'], dict):
+                        estado_usuario['data'] = {}
+
+                    # ============================================================
+                    # FIX: Para IG/FB, garantizar persona_id desde el 1er mensaje
+                    # ============================================================
+                    if platform in ('instagram', 'messenger', 'facebook'):
+                        if not estado_usuario['data'].get('persona_id'):
+                            nombre_para_persona = nombre_cliente
+                            if (not nombre_para_persona 
+                                or nombre_para_persona.lower().strip() in ('ninguno', '')):
+                                sufijo = str(from_id)[-6:] if from_id else 'unknown'
+                                nombre_para_persona = f"Usuario {platform.capitalize()} #{sufijo}"
+
+                            persona_id = upsert_persona(nombre_para_persona, from_id, platform, conn=req_conn)
+                            if persona_id:
+                                vincular_persona_a_conversacion_y_leads(conversacion_id, persona_id, from_id, conn=req_conn)
+                                estado_usuario['data']['_persona_creada'] = True
+                                estado_usuario['data']['persona_id'] = persona_id
+                                actualizar_estado_usuario(from_id, estado_usuario, conn=req_conn)
+                                log(f"✅ Persona {persona_id} creada/vinculada para {platform}:{from_id} (nombre='{nombre_para_persona}')")
+                            else:
+                                log(f"❌ upsert_persona FALLÓ para {platform}:{from_id} — persona_id NO seteado", "WARNING")
+
+                    # WhatsApp: comportamiento original
+                    elif (nombre_cliente 
+                        and nombre_cliente.lower().strip() not in ('ninguno', '')
+                        and not estado_usuario['data'].get('_persona_creada')):
+                        
+                        persona_id = upsert_persona(nombre_cliente, from_id, platform, conn=req_conn)
                         if persona_id:
-                            vincular_persona_a_conversacion_y_leads(conversacion_id, persona_id, from_id)
+                            vincular_persona_a_conversacion_y_leads(conversacion_id, persona_id, from_id, conn=req_conn)
                             estado_usuario['data']['_persona_creada'] = True
                             estado_usuario['data']['persona_id'] = persona_id
-                            actualizar_estado_usuario(from_id, estado_usuario)
-                            log(f"✅ Persona {persona_id} creada/vinculada para {platform}:{from_id} (nombre='{nombre_para_persona}')")
-                        else:
-                            log(f"❌ upsert_persona FALLÓ para {platform}:{from_id} — persona_id NO seteado", "WARNING")
-
-                # WhatsApp: comportamiento original
-                elif (nombre_cliente 
-                    and nombre_cliente.lower().strip() not in ('ninguno', '')
-                    and not estado_usuario['data'].get('_persona_creada')):
-                    
-                    persona_id = upsert_persona(nombre_cliente, from_id, platform)
-                    if persona_id:
-                        vincular_persona_a_conversacion_y_leads(conversacion_id, persona_id, from_id)
-                        estado_usuario['data']['_persona_creada'] = True
-                        estado_usuario['data']['persona_id'] = persona_id
-                        actualizar_estado_usuario(from_id, estado_usuario)
-                        log(f"✅ Persona {persona_id} vinculada a conv {conversacion_id} (origen={platform})")
+                            actualizar_estado_usuario(from_id, estado_usuario, conn=req_conn)
+                            log(f"✅ Persona {persona_id} vinculada a conv {conversacion_id} (origen={platform})")
                 
                 # ============================================================
                 # A PARTIR DE ACÁ: código para TODAS las plataformas
@@ -3456,20 +3467,62 @@ def get_contactos_web():
                 "message": "Tablas core.personas / dante.formularios no creadas aún"
             }), 200
         
-        # ✅ 2. Consulta original
+        # ✅ 2. Consulta optimizada con LEFT JOINs agregados (sin subqueries por fila)
         cursor.execute("""
-            SELECT DISTINCT ON (p.id)
+            WITH ultimo_form AS (
+                SELECT DISTINCT ON (persona_id)
+                    persona_id, interes, presupuesto, mensaje, pagina_origen, user_agent, ip_address
+                FROM dante.formularios
+                WHERE persona_id IS NOT NULL
+                ORDER BY persona_id, created_at DESC
+            ),
+            cnt_form AS (
+                SELECT persona_id, COUNT(*) AS total
+                FROM dante.formularios
+                WHERE persona_id IS NOT NULL
+                GROUP BY persona_id
+            ),
+            cnt_chat AS (
+                SELECT persona_id, COUNT(*) AS total
+                FROM dante.consultas_chat
+                WHERE persona_id IS NOT NULL
+                GROUP BY persona_id
+            ),
+            cnt_leads AS (
+                SELECT persona_id, COUNT(*) AS total
+                FROM crm.leads
+                WHERE persona_id IS NOT NULL
+                GROUP BY persona_id
+            ),
+            cnt_conv AS (
+                SELECT persona_id, COUNT(*) AS total
+                FROM crm.conversaciones
+                WHERE persona_id IS NOT NULL
+                GROUP BY persona_id
+            ),
+            cnt_citas AS (
+                SELECT persona_id, COUNT(*) AS total
+                FROM crm.citas
+                WHERE persona_id IS NOT NULL
+                GROUP BY persona_id
+            )
+            SELECT
                 p.id, p.nombre, p.email, p.telefono, p.telefono_alt,
                 p.documento, p.origen, p.notas, p.created_at, p.updated_at,
                 f.interes, f.presupuesto, f.mensaje, f.pagina_origen, f.user_agent, f.ip_address,
-                (SELECT COUNT(*) FROM dante.formularios WHERE persona_id = p.id) AS total_formularios,
-                (SELECT COUNT(*) FROM dante.consultas_chat WHERE persona_id = p.id) AS total_consultas,
-                (SELECT COUNT(*) FROM crm.leads WHERE persona_id = p.id) AS total_leads_wa,
-                (SELECT COUNT(*) FROM crm.conversaciones WHERE persona_id = p.id) AS total_conversaciones,
-                (SELECT COUNT(*) FROM crm.citas WHERE persona_id = p.id) AS total_citas
+                COALESCE(cf.total, 0) AS total_formularios,
+                COALESCE(cc.total, 0) AS total_consultas,
+                COALESCE(cl.total, 0) AS total_leads_wa,
+                COALESCE(cv.total, 0) AS total_conversaciones,
+                COALESCE(ci.total, 0) AS total_citas
             FROM core.personas p
-            LEFT JOIN dante.formularios f ON f.persona_id = p.id
-            ORDER BY p.id, f.created_at DESC
+            LEFT JOIN ultimo_form f ON f.persona_id = p.id
+            LEFT JOIN cnt_form cf ON cf.persona_id = p.id
+            LEFT JOIN cnt_chat cc ON cc.persona_id = p.id
+            LEFT JOIN cnt_leads cl ON cl.persona_id = p.id
+            LEFT JOIN cnt_conv cv ON cv.persona_id = p.id
+            LEFT JOIN cnt_citas ci ON ci.persona_id = p.id
+            ORDER BY p.id DESC
         """)
         
         contactos = []
