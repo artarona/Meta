@@ -323,7 +323,6 @@ def guardar_en_postgresql(telefono, nombre, accion, detalles="", persona_id=None
             return None
         try:
             log(f"🔄 Iniciando guardado en DB: Tel: {telefono}, Acción: {accion}", user_id=telefono)
-            init_db(conn)
             cursor = conn.cursor()
 
             # ✅ NUEVO: Asegurar persona antes de insertar el lead
@@ -388,7 +387,7 @@ def obtener_estado_usuario(user_id):
                            ultima_accion, cita_seleccionada_modificar, citas_para_modificar, 
                            fecha_cita_actualizacion, hora_cita_actualizacion, cita_id_a_modificar,
                            platform 
-                    FROM user_states WHERE user_id = %s
+                    FROM crm.user_states WHERE user_id = %s
                 """, (user_id,))
                 res = cursor.fetchone()
                 if res:
@@ -487,7 +486,7 @@ def actualizar_estado_usuario(user_id, estado):
                 
                 # ✅ AGREGAR 'platform' a la consulta INSERT/UPDATE
                 cursor.execute("""
-                    INSERT INTO user_states (
+                    INSERT INTO crm.user_states (
                         user_id, paso, operacion_seleccionada, propiedades_filtradas,
                         ultimo_indice_preguntado, nombre_cliente, email_cliente,
                         fecha_cita, hora_cita, horarios_disponibles, data,
@@ -664,7 +663,7 @@ def obtener_todas_citas_usuario(user_id):
         # Ordenar por fecha y hora ascendente.
         cursor.execute("""
             SELECT id, nombre, fecha_cita, hora_cita, propiedad_id, estado, notas, telefono
-            FROM citas
+            FROM crm.citas
             WHERE (telefono = %s OR user_id = %s)
             AND estado != 'cancelada'
             AND (fecha_cita >= CURRENT_DATE OR estado = 'pendiente')
@@ -703,7 +702,7 @@ def buscar_cita_activa_usuario(user_id):
         # Buscar cita pendiente para mañana o hoy
         cursor.execute("""
             SELECT id, nombre, fecha_cita, hora_cita, propiedad_id, estado, notas, telefono
-            FROM citas
+            FROM crm.citas
             WHERE (telefono = %s OR user_id = %s)
             AND estado = 'pendiente'
             AND fecha_cita >= CURRENT_DATE
@@ -742,7 +741,7 @@ def buscar_cita_por_id(cita_id):
         cursor = conn.cursor()
         cursor.execute("""
             SELECT id, nombre, fecha_cita, hora_cita, propiedad_id, estado, notas, telefono
-            FROM citas
+            FROM crm.citas
             WHERE id = %s
         """, (cita_id,))
         
@@ -832,10 +831,7 @@ def actualizar_cita_db(cita_id, nuevo_estado=None, nuevas_notas=None, nueva_fech
                 # 🛑 IMPORTANTE: Solo intentar UPDATE en DB si el ID es numérico (SERIAL)
                 if str(cita_id).isdigit():
                     try:
-                        # Asegurar que las columnas existan antes de actualizar
-                        init_db(conn)
-                        
-                        query = f"UPDATE citas SET {', '.join(campos)} WHERE id = %s"
+                        query = f"UPDATE crm.citas SET {', '.join(campos)} WHERE id = %s"
                         valores.append(int(cita_id))
                         
                         log(f"🛠️ Ejecutando SQL: {query} con valores {valores}")
@@ -904,7 +900,7 @@ def actualizar_cita_db(cita_id, nuevo_estado=None, nuevas_notas=None, nueva_fech
                 
                 if campos_fall:
                     campos_fall.append("modificacion = NOW()")
-                    query_fall = f"UPDATE citas SET {', '.join(campos_fall)} WHERE telefono LIKE %s AND fecha_cita = %s AND hora_cita = %s"
+                    query_fall = f"UPDATE crm.citas SET {', '.join(campos_fall)} WHERE telefono LIKE %s AND fecha_cita = %s AND hora_cita = %s"
                     # Usar LIKE con % para ser flexibles con el formato del teléfono
                     tel_search = f"%{datos_cita_json['telefono'][-8:]}"
                     valores_fall.extend([tel_search, datos_cita_json['fecha'], datos_cita_json['hora']])
@@ -978,7 +974,7 @@ def registrar_mensaje_procesado(message_id):
         
         cursor = conn.cursor()
         cursor.execute("""
-            INSERT INTO public.mensajes_procesados (message_id) 
+            INSERT INTO crm.processed_messages (message_id) 
             VALUES (%s)
             ON CONFLICT (message_id) DO NOTHING
             RETURNING message_id

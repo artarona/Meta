@@ -800,7 +800,7 @@ def debug_pg():
         # 4. Contar registros
         total_leads = 0
         if 'leads' in tablas:
-            cursor.execute("SELECT COUNT(*) FROM leads")
+            cursor.execute("SELECT COUNT(*) FROM crm.leads")
             total_leads = cursor.fetchone()[0]
         
         # 5. Probar inserción de prueba
@@ -808,7 +808,7 @@ def debug_pg():
         test_id = None
         try:
             cursor.execute("""
-                INSERT INTO leads (telefono, nombre, accion, detalles)
+                INSERT INTO crm.leads (telefono, nombre, accion, detalles)
                 VALUES ('test_5491151511579', 'TEST DEBUG', 'debug_test', 'Prueba desde /debug/postgresql')
                 RETURNING id
             """)
@@ -1380,7 +1380,7 @@ def actualizar_ids_json():  # ← ELIMINADO 'async'
         cursor = conn.cursor()
         
         # Obtener todas las citas de PostgreSQL
-        cursor.execute("SELECT id, telefono, fecha_cita, hora_cita FROM citas")
+        cursor.execute("SELECT id, telefono, fecha_cita, hora_cita FROM crm.citas")
         citas_db = cursor.fetchall()
         
         # Cargar JSON actual
@@ -1447,7 +1447,7 @@ def sincronizar_citas_manual():
             try:
                 # Verificar si ya existe
                 cursor.execute("""
-                    SELECT id FROM citas 
+                    SELECT id FROM crm.citas 
                     WHERE telefono = %s AND fecha_cita = %s AND hora_cita = %s
                 """, (
                     cita.get('telefono'), 
@@ -1458,7 +1458,7 @@ def sincronizar_citas_manual():
                 if not cursor.fetchone():
                     # Insertar nueva
                     cursor.execute("""
-                        INSERT INTO citas (
+                        INSERT INTO crm.citas (
                             nombre, telefono, email, fecha_cita, hora_cita,
                             propiedad_id, estado, notas, fecha_creacion
                         ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
@@ -1477,7 +1477,7 @@ def sincronizar_citas_manual():
                 else:
                     # Actualizar existente
                     cursor.execute("""
-                        UPDATE citas SET 
+                        UPDATE crm.citas SET 
                             estado = %s, 
                             notas = %s,
                             email = %s
@@ -1527,7 +1527,7 @@ def eliminar_cita(cita_id):
         
         cursor = conn.cursor()
         
-        cursor.execute("DELETE FROM citas WHERE id = %s RETURNING id", (cita_id,))
+        cursor.execute("DELETE FROM crm.citas WHERE id = %s RETURNING id", (cita_id,))
         deleted = cursor.fetchone()
         conn.commit()
         cursor.close()
@@ -1579,7 +1579,7 @@ def obtener_cita_por_id(cita_id):
             SELECT 
                 id, nombre, telefono, email, fecha_cita, hora_cita,
                 propiedad_id, estado, notas
-            FROM citas 
+            FROM crm.citas 
             WHERE id = %s
         """, (cita_id,))
         
@@ -1634,7 +1634,7 @@ def actualizar_cita(cita_id):
             fecha_valida = None
 
         cursor.execute("""
-            UPDATE citas 
+            UPDATE crm.citas 
             SET nombre = %s, email = %s, fecha_cita = %s, 
                 hora_cita = %s, notas = %s, estado = %s,
                 propiedad_id = %s
@@ -1688,7 +1688,7 @@ def cambiar_estado_cita(cita_id):
         cursor = conn.cursor()
         
         cursor.execute("""
-            UPDATE citas 
+            UPDATE crm.citas 
             SET estado = %s
             WHERE id = %s
             RETURNING id, nombre, estado
@@ -1929,7 +1929,7 @@ def eliminar_lead(lead_id):
             return jsonify({"error": "No db connection"}), 500
             
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM leads WHERE id = %s", (internal_id,))
+        cursor.execute("DELETE FROM crm.leads WHERE id = %s", (internal_id,))
         conn.commit()
         cursor.close()
         conn.close()
@@ -1959,7 +1959,7 @@ def actualizar_lead(lead_id):
             
         cursor = conn.cursor()
         cursor.execute("""
-            UPDATE leads 
+            UPDATE crm.leads 
             SET nombre = %s, detalles = %s
             WHERE id = %s
         """, (data.get('nombre'), data.get('detalles'), internal_id))
@@ -2279,7 +2279,7 @@ def debug_postgresql():
         log(f"📊 DEBUG: Columnas en tabla 'leads': {columnas}")
         
         # Contar registros
-        cursor.execute("SELECT COUNT(*) FROM leads")
+        cursor.execute("SELECT COUNT(*) FROM crm.leads")
         total = cursor.fetchone()[0]
         log(f"📊 DEBUG: Total leads en PostgreSQL: {total}")
         
@@ -2321,7 +2321,7 @@ def probar_conexion_postgresql():
         tabla_existe = cursor.fetchone()[0]
         
         if tabla_existe:
-            cursor.execute("SELECT COUNT(*) FROM leads")
+            cursor.execute("SELECT COUNT(*) FROM crm.leads")
             total_leads = cursor.fetchone()[0]
             log(f"✅ PostgreSQL: Tabla 'leads' existe con {total_leads} registros")
         else:
@@ -2348,7 +2348,7 @@ def test_pg_now():
         
         # Insertar registro de prueba
         cursor.execute("""
-            INSERT INTO leads (telefono, nombre, accion, detalles)
+            INSERT INTO crm.leads (telefono, nombre, accion, detalles)
             VALUES ('test_5491151511579', 'TEST INMEDIATO', 'test_inmediato', 'Prueba desde endpoint /test-pg-now')
             RETURNING id, fecha
         """)
@@ -2360,7 +2360,7 @@ def test_pg_now():
         conn.commit()
         
         # Contar total
-        cursor.execute("SELECT COUNT(*) FROM leads")
+        cursor.execute("SELECT COUNT(*) FROM crm.leads")
         total = cursor.fetchone()[0]
         
         cursor.close()
@@ -2398,7 +2398,7 @@ def debug_leads():
             total_pg = "Error de conexión"
         else:
             cursor = conn.cursor()
-        cursor.execute("SELECT COUNT(*) FROM leads")
+        cursor.execute("SELECT COUNT(*) FROM crm.leads")
         total_pg = cursor.fetchone()[0]
         cursor.close()
         conn.close()
@@ -2466,7 +2466,7 @@ def send_appointment_feedback():
                 if conn:
                     cursor = conn.cursor()
                     cursor.execute("""
-                        UPDATE citas 
+                        UPDATE crm.citas 
                         SET feedback_enviado = TRUE, 
                             feedback_enviado_en = NOW() 
                         WHERE id = %s
@@ -2795,7 +2795,7 @@ def api_citas():
             SELECT 
                 id, nombre, telefono, fecha_cita, hora_cita,
                 propiedad_id, estado, notas, fecha_creacion, email
-            FROM citas 
+            FROM crm.citas 
             ORDER BY fecha_cita DESC, hora_cita DESC
         """)
         
@@ -3092,7 +3092,7 @@ def diagnostico_citas():
             SELECT 
                 id, nombre, telefono, fecha_cita, hora_cita,
                 estado, recordatorio_enviado, recordatorio_enviado_en
-            FROM citas 
+            FROM crm.citas 
             WHERE fecha_cita = %s
             ORDER BY id
         """, (manana,))
@@ -3150,12 +3150,12 @@ def db_check():
             
             # Contar registros en citas
             if 'citas' in tables:
-                cursor.execute("SELECT COUNT(*) FROM citas")
+                cursor.execute("SELECT COUNT(*) FROM crm.citas")
                 results["citas_count"] = cursor.fetchone()[0]
             
             # Contar registros en leads
             if 'leads' in tables:
-                cursor.execute("SELECT COUNT(*) FROM leads")
+                cursor.execute("SELECT COUNT(*) FROM crm.leads")
                 results["leads_count"] = cursor.fetchone()[0]
             
             cursor.close()
@@ -3254,7 +3254,7 @@ def export_leads_main():
         desde = request.args.get('desde')
         hasta = request.args.get('hasta')
         conn = get_db_connection()
-        query = "SELECT fecha, telefono, nombre, propiedad_id, propiedad_titulo, accion, detalles FROM leads WHERE telefono IS NOT NULL"
+        query = "SELECT fecha, telefono, nombre, propiedad_id, propiedad_titulo, accion, detalles FROM crm.leads WHERE telefono IS NOT NULL"
         params = []
         if desde:
             query += " AND fecha >= %s"; params.append(desde)
@@ -3278,7 +3278,7 @@ def export_citas_main():
         desde = request.args.get('desde')
         hasta = request.args.get('hasta')
         conn = get_db_connection()
-        query = "SELECT id, nombre, email, telefono, fecha_cita as fecha, hora_cita as hora, propiedad_id, propiedad_titulo, estado, notas FROM citas WHERE 1=1"
+        query = "SELECT id, nombre, email, telefono, fecha_cita as fecha, hora_cita as hora, propiedad_id, propiedad_titulo, estado, notas FROM crm.citas WHERE 1=1"
         params = []
         if desde:
             query += " AND fecha_cita >= %s"; params.append(desde)
@@ -3301,7 +3301,7 @@ def sync_calendar_main(cita_id):
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("SELECT id, nombre, email, telefono, fecha_cita, hora_cita, propiedad_titulo, notas FROM citas WHERE id = %s", (cita_id,))
+        cursor.execute("SELECT id, nombre, email, telefono, fecha_cita, hora_cita, propiedad_titulo, notas FROM crm.citas WHERE id = %s", (cita_id,))
         cita = cursor.fetchone()
         cursor.close(); conn.close()
         if not cita: return jsonify({"error": "No encontrada"}), 404
@@ -3777,7 +3777,7 @@ def exportar_unificado_multihoja():
                 SELECT id, fecha_creacion, user_id, nombre, email, telefono,
                        fecha_cita, hora_cita, propiedad_id, estado, notas,
                        recordatorio_enviado, feedback_enviado, modificacion
-                FROM citas
+                FROM crm.citas
                 ORDER BY fecha_cita DESC, hora_cita DESC
             """, conn)
         except Exception as e:
@@ -3787,7 +3787,7 @@ def exportar_unificado_multihoja():
         try:
             dfs['Leads WhatsApp'] = pd.read_sql_query("""
                 SELECT id, fecha, telefono, nombre, propiedad_id, propiedad_titulo, accion, detalles
-                FROM leads
+                FROM crm.leads
                 ORDER BY fecha DESC
             """, conn)
         except Exception as e:

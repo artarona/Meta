@@ -11,7 +11,7 @@ from logic.response_builder import WhatsAppResponse
 
 processed_message_ids = set()
 
-def _registrar_mensaje_saliente(user_id, contenido, tipo='texto'):
+def _registrar_mensaje_saliente(user_id, contenido, tipo='texto', plataforma='whatsapp'):
     """
     Registra un mensaje saliente (del bot al usuario) en crm.mensajes.
     Es defensivo: nunca interrumpe el envío si falla.
@@ -19,7 +19,7 @@ def _registrar_mensaje_saliente(user_id, contenido, tipo='texto'):
     try:
         if not user_id or not contenido:
             return
-        conv_id = crear_conversacion(user_id, persona_id=None, plataforma='whatsapp')
+        conv_id = crear_conversacion(user_id, persona_id=None, plataforma=plataforma)
         if conv_id:
             # Truncar contenido a algo razonable para no reventar la DB
             contenido_str = str(contenido)[:4000]
@@ -92,6 +92,7 @@ def send_messenger_message(recipient_id, message_text):
         if response.status_code == 200:
             result = response.json()
             log(f"✅ Mensaje Messenger enviado - ID: {result.get('message_id')}")
+            _registrar_mensaje_saliente(recipient_id, message_text, 'texto', plataforma='messenger')
             return {"status": "success", "message_id": result.get('message_id')}
         else:
             error_msg = response.json().get('error', {}).get('message', 'Error desconocido')
@@ -120,6 +121,7 @@ def send_instagram_message(recipient_id, message_text):
         if response.status_code == 200:
             result = response.json()
             log(f"✅ Mensaje Instagram enviado - ID: {result.get('message_id')}")
+            _registrar_mensaje_saliente(recipient_id, message_text, 'texto', plataforma='instagram')
             return {"status": "success", "message_id": result.get('message_id')}
         else:
             error_msg = response.json().get('error', {}).get('message', 'Error desconocido')
