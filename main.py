@@ -2146,9 +2146,15 @@ def crear_barrio():
         nombre = str(data.get('nombre') or '').strip().lower()
         if not nombre:
             return jsonify({"success": False, "error": "El nombre del barrio es obligatorio"}), 400
-        payload = data.get('datos') if isinstance(data.get('datos'), dict) else dict(data)
-        payload.setdefault('nombre', data.get('nombre') or nombre.title())
-        payload['fecha_actualizacion'] = datetime.now().strftime('%Y-%m-%d')
+        if data.get('generar_ia'):
+            ia_payload, ia_err = _generar_entorno_barrio_ia(nombre)
+            if ia_err or not ia_payload:
+                return jsonify({"success": False, "error": ia_err or "No se pudo generar el barrio con IA"}), 502
+            payload = ia_payload
+        else:
+            payload = data.get('datos') if isinstance(data.get('datos'), dict) else (data.get('data') if isinstance(data.get('data'), dict) else dict(data))
+            payload.setdefault('nombre', data.get('nombre') or nombre.title())
+            payload['fecha_actualizacion'] = datetime.now().strftime('%Y-%m-%d')
         asegurar_tabla_barrios_datos()
         ok = upsert_barrio_dato(nombre, 'entorno', 'general', payload)
         if not ok:
@@ -2263,22 +2269,80 @@ def eliminar_barrio(nombre):
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+def _generar_entorno_barrio_ia(nombre_barrio):
+    """Genera la ficha de entorno de un barrio usando Gemini con rotación de claves."""
+    from logic.gemini_client import call_gemini_with_rotation
+    barrio_display = nombre_barrio.strip().title()
+    prompt = f"""Sos un experto inmobiliario de Buenos Aires y GBA, Argentina.
+Generá una ficha de entorno REAL, precisa y específica (no genérica) para el barrio/localidad "{barrio_display}".
+Devolvé ÚNICAMENTE un JSON válido (sin markdown, sin ```json, sin explicaciones extra) con exactamente esta estructura:
+{{
+  "nombre": "{barrio_display}",
+  "descripcion_general": "Resumen realista de 2-3 oraciones sobre el barrio.",
+  "conclusion": "Conclusión práctica para vivir e invertir.",
+  "puntuacion_general": 75,
+  "gastronomia": ["item 1", "item 2", "item 3"],
+  "servicios_financieros": ["item 1", "item 2", "item 3"],
+  "transporte": ["item 1 (líneas reales si aplican)", "item 2", "item 3"],
+  "comercio": ["item 1", "item 2", "item 3"],
+  "seguridad": ["item 1", "item 2", "item 3"],
+  "educacion": ["item 1", "item 2", "item 3"],
+  "salud": ["item 1", "item 2", "item 3"],
+  "espacios_verdes": ["item 1", "item 2", "item 3"],
+  "contaminacion": ["item 1", "item 2", "item 3"],
+  "vida_barrio": ["item 1", "item 2", "item 3"]
+}}"""
+
+    raw = call_gemini_with_rotation(prompt)
+    if not raw or "temporalmente desactivado" in raw.lower():
+        return None, "Gemini no está disponible o las claves fallaron"
+
+    texto = raw.strip()
+    if texto.startswith("```"):
+        texto = re.sub(r"^```(?:json)?\s*", "", texto)
+        texto = re.sub(r"\s*```$", "", texto)
+    match = re.search(r"\{[\s\S]*\}", texto)
+    if match:
+        texto = match.group(0)
+
+    try:
+        parsed = json.loads(texto)
+    except Exception as parse_err:
+        return None, f"La IA no devolvió JSON válido: {parse_err}"
+
+    if not isinstance(parsed, dict):
+        return None, "Formato inesperado devuelto por la IA"
+
+    parsed['nombre'] = parsed.get('nombre') or barrio_display
+    parsed['fecha_actualizacion'] = datetime.now().strftime('%Y-%m-%d')
+    parsed['generado_por_ia'] = True
+    return parsed, None
+
+
 @app.route('/api/barrios/<string:nombre>/regenerate', methods=['POST'])
 def regenerar_barrio(nombre):
-    """Actualiza marca de revisión de un barrio (placeholder si no hay generador IA configurado)."""
+    """Regenera la ficha de entorno de un barrio usando Gemini IA y la persiste en core.barrios_datos."""
     key = request.args.get('key')
     if key != ADMIN_ACCESS_KEY:
         return jsonify({"error": "Unauthorized"}), 403
     try:
-        from database import obtener_barrios_datos, upsert_barrio_dato
+        from database import asegurar_tabla_barrios_datos, upsert_barrio_dato
         nombre_norm = nombre.strip().lower()
-        rows = obtener_barrios_datos('entorno', barrio=nombre_norm, clave='general')
-        if not rows:
-            return jsonify({"success": False, "error": "Barrio no encontrado en PostgreSQL"}), 404
-        payload = rows[0][2] if isinstance(rows[0][2], dict) else {}
-        payload['fecha_actualizacion'] = datetime.now().strftime('%Y-%m-%d')
-        upsert_barrio_dato(nombre_norm, 'entorno', 'general', payload)
-        return jsonify({"success": True, "nombre": nombre_norm, "datos": payload, "message": "Fecha de actualización renovada"})
+        payload, err = _generar_entorno_barrio_ia(nombre_norm)
+        if err or not payload:
+            return jsonify({"success": False, "error": err or "No se pudo regenerar con IA"}), 502
+
+        asegurar_tabla_barrios_datos()
+        ok = upsert_barrio_dato(nombre_norm, 'entorno', 'general', payload)
+        if not ok:
+            return jsonify({"success": False, "error": "La IA respondió pero no se pudo guardar en PostgreSQL"}), 500
+        return jsonify({
+            "success": True,
+            "nombre": nombre_norm,
+            "data": payload,
+            "datos": payload,
+            "message": f"Barrio '{nombre}' regenerado con IA"
+        })
     except Exception as e:
         logger.error(f"Error regenerando barrio {nombre}: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
