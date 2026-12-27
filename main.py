@@ -2199,6 +2199,102 @@ def crear_barrio():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+@app.route('/api/public/barrios', methods=['GET'])
+def api_public_barrios():
+    """Endpoint público de solo lectura: lista de barrios con resumen y precios m² desde core.barrios_datos."""
+    try:
+        from database import obtener_barrios_datos
+        rows_entorno = obtener_barrios_datos('entorno') or []
+        rows_precios = obtener_barrios_datos('precios') or []
+
+        precios_map = {}
+        for barrio_key, clave, payload, _upd in rows_precios:
+            precios_map.setdefault(barrio_key, {})[clave] = payload
+
+        barrios = {}
+        if rows_entorno:
+            for barrio_key, _clave, payload, updated_at in rows_entorno:
+                datos = payload if isinstance(payload, dict) else {}
+                barrios[barrio_key] = {
+                    "nombre": datos.get("nombre") or barrio_key.title(),
+                    "descripcion_general": datos.get("descripcion_general") or datos.get("resumen_general") or "",
+                    "puntuacion_general": datos.get("puntuacion_general"),
+                    "fecha_actualizacion": updated_at.isoformat() if updated_at else datos.get("fecha_actualizacion"),
+                    "precios": precios_map.get(barrio_key, {})
+                }
+        else:
+            entorno_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "entorno.json")
+            if os.path.exists(entorno_path):
+                with open(entorno_path, 'r', encoding='utf-8') as f:
+                    entorno = json.load(f)
+                for barrio_key, datos in entorno.items():
+                    if isinstance(datos, dict):
+                        barrios[barrio_key] = {
+                            "nombre": datos.get("nombre") or barrio_key.title(),
+                            "descripcion_general": datos.get("descripcion_general") or "",
+                            "puntuacion_general": datos.get("puntuacion_general"),
+                            "fecha_actualizacion": datos.get("fecha_actualizacion"),
+                            "precios": precios_map.get(barrio_key, {})
+                        }
+
+        resp = jsonify({
+            "success": True,
+            "total": len(barrios),
+            "barrios": barrios
+        })
+        resp.headers['Access-Control-Allow-Origin'] = '*'
+        return resp
+    except Exception as e:
+        logger.error(f"Error en /api/public/barrios: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@app.route('/api/public/barrios/<string:nombre>', methods=['GET'])
+def api_public_barrio_detalle(nombre):
+    """Endpoint público de solo lectura: entorno + precios m² de un barrio para dantepropiedades.com.ar."""
+    try:
+        from database import obtener_barrios_datos
+        nombre_norm = nombre.strip().lower()
+        rows_entorno = obtener_barrios_datos('entorno', barrio=nombre_norm, clave='general')
+        rows_precios = obtener_barrios_datos('precios', barrio=nombre_norm) or []
+
+        entorno = None
+        fecha_upd = None
+        if rows_entorno:
+            _b, _c, payload, updated_at = rows_entorno[0]
+            entorno = payload if isinstance(payload, dict) else {}
+            fecha_upd = updated_at.isoformat() if updated_at else entorno.get("fecha_actualizacion")
+        else:
+            entorno_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "entorno.json")
+            if os.path.exists(entorno_path):
+                with open(entorno_path, 'r', encoding='utf-8') as f:
+                    data_entorno = json.load(f)
+                if nombre_norm in data_entorno:
+                    entorno = data_entorno[nombre_norm]
+                    fecha_upd = entorno.get("fecha_actualizacion")
+
+        precios = {clave: payload for _b, clave, payload, _upd in rows_precios if isinstance(payload, dict)}
+
+        if not entorno and not precios:
+            resp = jsonify({"success": False, "error": "Barrio no encontrado"})
+            resp.headers['Access-Control-Allow-Origin'] = '*'
+            return resp, 404
+
+        resp = jsonify({
+            "success": True,
+            "barrio": nombre_norm,
+            "nombre": (entorno or {}).get("nombre") or nombre_norm.title(),
+            "fecha_actualizacion": fecha_upd,
+            "entorno": entorno or {},
+            "precios": precios
+        })
+        resp.headers['Access-Control-Allow-Origin'] = '*'
+        return resp
+    except Exception as e:
+        logger.error(f"Error en /api/public/barrios/{nombre}: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 @app.route('/api/barrios/generate-json', methods=['GET'])
 def generar_entorno_json_endpoint():
     """Exporta entorno.json desde core.barrios_datos (fallback: entorno.json local)."""

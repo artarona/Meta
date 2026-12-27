@@ -1176,6 +1176,7 @@ def guardar_lead_campana(user_id, data):
     detalles_lista = [f"{k.capitalize()}: {v}" for k, v in data.items() if k not in ['intencion', 'nombre', 'nombre_completo']]
     detalles_str = " | ".join(detalles_lista)
     
+    lead_id_pg = None
     try:
         lead_id_pg = guardar_en_postgresql(user_id, nombre, accion, detalles_str)
         if lead_id_pg:
@@ -1184,46 +1185,57 @@ def guardar_lead_campana(user_id, data):
             log(f"⚠️ PostgreSQL no disponible para lead de campaña: {user_id} - {intencion}", "WARNING")
     except Exception as e:
         log(f"⚠️ Error guardando lead de campaña en PostgreSQL: {e}", "WARNING")
-    
-    try:
-        import os, json
-        from config import LEADS_FILE
-        from utils import save_json_atomic
-        from datetime import datetime
-        leads = []
-        if os.path.exists(LEADS_FILE):
-            try:
-                with open(LEADS_FILE, 'r', encoding='utf-8') as f:
-                    leads = json.load(f)
-            except Exception:
-                leads = []
-        nuevo_lead = {'timestamp': datetime.now().isoformat(), 'user_id': user_id, 'propiedad_id': '', 'accion': accion, 'detalle': detalles_str, 'propiedad_nombre': f"Campaña: {intencion}", 'nombre': nombre}
-        leads.append(nuevo_lead)
-        save_json_atomic(LEADS_FILE, leads)
-        log(f"✅ Lead de campaña guardado en JSON: {user_id} - {intencion}")
-    except Exception as e:
-        log(f"🔥 Error guardando lead de campaña en JSON: {e}", "ERROR")
+
+    if not lead_id_pg:
+        try:
+            import os, json
+            from config import LEADS_FILE
+            from utils import save_json_atomic
+            from datetime import datetime
+            leads = []
+            if os.path.exists(LEADS_FILE):
+                try:
+                    with open(LEADS_FILE, 'r', encoding='utf-8') as f:
+                        leads = json.load(f)
+                except Exception:
+                    leads = []
+            nuevo_lead = {'timestamp': datetime.now().isoformat(), 'user_id': user_id, 'propiedad_id': '', 'accion': accion, 'detalle': detalles_str, 'propiedad_nombre': f"Campaña: {intencion}", 'nombre': nombre}
+            leads.append(nuevo_lead)
+            save_json_atomic(LEADS_FILE, leads)
+            log(f"✅ Lead de campaña guardado en fallback JSON: {user_id} - {intencion}")
+        except Exception as e:
+            log(f"🔥 Error guardando lead de campaña en JSON: {e}", "ERROR")
     
     mensaje_agente = f"🚨 *NUEVO LEAD DE CAMPAÑA* 🚨\n\n👤 *Nombre:* {nombre}\n📱 *WhatsApp:* +{user_id}\n🎯 *Intención:* {intencion}\n\n📝 *Detalles:*\n{detalles_str}\n\n👉 *Requiere contacto inmediato.*"
     notificar_agente(mensaje_agente)
 
 def guardar_lead_vender(user_id, data, paso, valor):
+    nombre = data.get('nombre_completo') or data.get('nombre_horario', f"Lead Venta {str(user_id)[-4:]}")
+    accion = f"venta_{paso}"
+    lead_id_pg = None
     try:
-        import os, json
-        from config import LEADS_FILE
-        from utils import save_json_atomic
-        from datetime import datetime
-        leads = []
-        if os.path.exists(LEADS_FILE):
-            try:
-                with open(LEADS_FILE, 'r', encoding='utf-8') as f:
-                    leads = json.load(f)
-            except Exception:
-                leads = []
-        nombre = data.get('nombre_completo') or data.get('nombre_horario', f"Lead Venta {str(user_id)[-4:]}")
-        nuevo_lead = {'timestamp': datetime.now().isoformat(), 'user_id': user_id, 'propiedad_id': '', 'accion': f"venta_{paso}", 'detalle': valor, 'propiedad_nombre': f"Venta - {paso}", 'nombre': nombre}
-        leads.append(nuevo_lead)
-        save_json_atomic(LEADS_FILE, leads)
-        log(f"✅ Progreso de venta guardado: {user_id} - {paso}: {valor}")
+        lead_id_pg = guardar_en_postgresql(user_id, nombre, accion, str(valor))
+        if lead_id_pg:
+            log(f"✅ Progreso de venta guardado en PostgreSQL (ID: {lead_id_pg}): {user_id} - {paso}: {valor}")
     except Exception as e:
-        log(f"⚠️ Error guardando progreso de venta: {e}", "WARNING")
+        log(f"⚠️ Error guardando progreso de venta en PostgreSQL: {e}", "WARNING")
+
+    if not lead_id_pg:
+        try:
+            import os, json
+            from config import LEADS_FILE
+            from utils import save_json_atomic
+            from datetime import datetime
+            leads = []
+            if os.path.exists(LEADS_FILE):
+                try:
+                    with open(LEADS_FILE, 'r', encoding='utf-8') as f:
+                        leads = json.load(f)
+                except Exception:
+                    leads = []
+            nuevo_lead = {'timestamp': datetime.now().isoformat(), 'user_id': user_id, 'propiedad_id': '', 'accion': accion, 'detalle': valor, 'propiedad_nombre': f"Venta - {paso}", 'nombre': nombre}
+            leads.append(nuevo_lead)
+            save_json_atomic(LEADS_FILE, leads)
+            log(f"✅ Progreso de venta guardado en fallback JSON: {user_id} - {paso}: {valor}")
+        except Exception as e:
+            log(f"⚠️ Error guardando progreso de venta: {e}", "WARNING")
