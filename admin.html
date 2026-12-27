@@ -6236,10 +6236,17 @@ Hola ${cita.nombre}, este es un recordatorio de tu cita:
             
             mostrarToast(`🪄 Regenerando ${nombre} con Gemini...`, 'info');
             try {
-                const res = await fetchConClave(`/api/barrios/${nombre}/regenerate`, { method: 'POST' });
-                if (res.success) {
+                const res = await fetchConClave(`/api/barrios/${encodeURIComponent(nombre)}/regenerate`, { method: 'POST' });
+                if (res && res.success) {
                     mostrarToast(`✅ ${nombre} regenerado correctamente`, 'success');
-                    cargarBarrios();
+                    await cargarBarrios();
+                    const payload = res.data || res.datos;
+                    if (payload) {
+                        renderizarEditorBarrio(nombre, payload);
+                        document.getElementById('modal-editar-barrio').classList.add('active');
+                    }
+                } else {
+                    mostrarToast(`❌ ${res?.error || 'No se pudo regenerar con IA'}`, 'error');
                 }
             } catch (error) {
                 console.error('Error regenerando barrio:', error);
@@ -6250,7 +6257,7 @@ Hola ${cita.nombre}, este es un recordatorio de tu cita:
             if (!confirm(`¿Eliminar permanentemente el barrio ${nombre}?`)) return;
 
             try {
-                const res = await fetchConClave(`/api/barrios/${nombre}`, { method: 'DELETE' });
+                const res = await fetchConClave(`/api/barrios/${encodeURIComponent(nombre)}`, { method: 'DELETE' });
                 if (res.success) {
                     mostrarToast('✅ Barrio eliminado', 'success');
                     cargarBarrios();

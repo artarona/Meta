@@ -2210,23 +2210,13 @@ def generar_entorno_json_endpoint():
         rows = obtener_barrios_datos('entorno')
         if rows:
             entorno = {barrio_key: payload for barrio_key, _clave, payload, _upd in rows}
-            output = BytesIO(json.dumps(entorno, ensure_ascii=False, indent=2).encode('utf-8'))
-            output.seek(0)
-            return send_file(
-                output,
-                mimetype='application/json',
-                as_attachment=True,
-                download_name='entorno.json'
-            )
+            return jsonify({"success": True, "total": len(entorno), "data": entorno})
         entorno_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "entorno.json")
         if os.path.exists(entorno_path):
-            return send_file(
-                entorno_path,
-                mimetype='application/json',
-                as_attachment=True,
-                download_name='entorno.json'
-            )
-        return jsonify({"error": "No hay datos de barrios disponibles"}), 404
+            with open(entorno_path, 'r', encoding='utf-8') as f:
+                entorno = json.load(f)
+            return jsonify({"success": True, "total": len(entorno), "data": entorno})
+        return jsonify({"success": False, "error": "No hay datos de barrios disponibles"}), 404
     except Exception as e:
         logger.error(f"Error generando entorno.json: {e}")
         return jsonify({"error": str(e)}), 500
@@ -2395,8 +2385,8 @@ Devolvé ÚNICAMENTE un JSON válido (sin markdown, sin ```json, sin explicacion
     except Exception as parse_err:
         return None, f"La IA no devolvió JSON válido: {parse_err}"
 
-    if not isinstance(parsed, dict):
-        return None, "Formato inesperado devuelto por la IA"
+    if not isinstance(parsed, dict) or (not parsed.get('descripcion_general') and not parsed.get('gastronomia') and not parsed.get('transporte')):
+        return None, "La IA devolvió una ficha vacía o incompleta"
 
     parsed['nombre'] = parsed.get('nombre') or barrio_display
     parsed['fecha_actualizacion'] = datetime.now().strftime('%Y-%m-%d')
