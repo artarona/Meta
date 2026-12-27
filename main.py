@@ -8,7 +8,7 @@ from citas import *
 from menu_handlers import *
 from logic.barrio_data import GASTRONOMY_DATA, FINANCIAL_DATA  # Importar datos de barrios
 # key = request.args.get('key')
-    # if key != ADMIN_ACCESS_KEY:
+    # if not _is_admin_authorized():
     #     return jsonify({"error": "Unauthorized"}), 403
 
 from database import upsert_persona, crear_conversacion, guardar_mensaje, vincular_persona_a_conversacion_y_leads
@@ -22,6 +22,7 @@ from logic.gemini_client import call_gemini_with_rotation
 # IMPORTAR LOGGING (CRUCIAL)
 # ============================================
 import logging
+import hmac
 import requests
 logger = logging.getLogger(__name__)
 
@@ -73,6 +74,7 @@ def init_scraping_data():
 
 # Llamar al iniciar
 init_scraping_data()
+import hmac
 import requests
 import os
 import json
@@ -121,6 +123,38 @@ BASE_URL_AI = os.environ.get("BASE_URL_AI", "http://localhost:8001")
 LEADS_FILE = "leads.json"
 # ADMIN_ACCESS_KEY = "dante2026"
 ADMIN_ACCESS_KEY = os.getenv('ADMIN_KEY', 'dante_admin_2024')
+
+
+def _get_request_admin_key():
+    """Obtiene la clave de admin desde header X-Admin-Key, Authorization Bearer o query ?key=."""
+    header_key = request.headers.get('X-Admin-Key')
+    if header_key:
+        return header_key.strip()
+    auth_header = request.headers.get('Authorization', '')
+    if auth_header.startswith('Bearer '):
+        return auth_header[7:].strip()
+    return request.args.get('key', '').strip()
+
+
+def _is_admin_authorized():
+    """Valida la clave de admin en tiempo constante."""
+    provided = _get_request_admin_key()
+    if not provided or not ADMIN_ACCESS_KEY:
+        return False
+    return hmac.compare_digest(provided, ADMIN_ACCESS_KEY)
+
+
+@app.before_request
+def proteger_rutas_debug():
+    """Protege automáticamente endpoints de debug, test y reparación con ADMIN_ACCESS_KEY."""
+    if request.method == 'OPTIONS':
+        return None
+    path = request.path or ''
+    rutas_protegidas = ('/debug', '/test', '/fix-db-direct', '/check-code', '/token-status')
+    if any(path == p or path.startswith(p + '/') or path.startswith(p + '-') for p in rutas_protegidas):
+        if not _is_admin_authorized():
+            return jsonify({"error": "Unauthorized"}), 403
+    return None
 CITAS_FILE = "citas.json"
 HORARIOS_FILE = "dias-horarios-visitas.json"
 FICHAS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fichas")
@@ -1362,7 +1396,7 @@ def manejar_confirmacion_recordatorio(text, estado_usuario, user_id):
 def enviar_recordatorios_manual():
     """Endpoint para activar manualmente el envío de recordatorios"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -1430,7 +1464,7 @@ def actualizar_ids_json():  # ← ELIMINADO 'async'
 def sincronizar_citas_manual():
     """Sincroniza citas entre JSON y PostgreSQL"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -1528,7 +1562,7 @@ def sincronizar_citas_manual():
 def eliminar_cita(cita_id):
     """Elimina una cita permanentemente"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -1576,7 +1610,7 @@ def eliminar_cita(cita_id):
 def obtener_cita_por_id(cita_id):
     """Obtiene los datos de una cita específica por su ID"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -1623,7 +1657,7 @@ def obtener_cita_por_id(cita_id):
 def actualizar_cita(cita_id):
     """Actualiza los datos de una cita"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     data = request.json
@@ -1684,7 +1718,7 @@ def actualizar_cita(cita_id):
 def cambiar_estado_cita(cita_id):
     """Cambia el estado de una cita (pendiente, confirmada, cancelada, completada)"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     nuevo_estado = request.args.get('estado')
@@ -1751,7 +1785,7 @@ def cambiar_estado_cita(cita_id):
 def run_daily_tasks():
     """Ejecutar las tareas diarias manualmente"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -1776,7 +1810,7 @@ def run_daily_tasks():
 def sync_calendar_all():
     """Ejecutar la sincronización masiva de citas con Google Calendar"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
 
     try:
@@ -1817,7 +1851,7 @@ def sync_calendar_all():
 def admin_panel():
     """Sirve el panel de administración con mejor manejo de errores"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return "⚠️ Acceso No Autorizado. Por favor usa el enlace seguro.", 403
     
     # Intentar diferentes rutas posibles
@@ -1852,7 +1886,7 @@ def admin_panel():
 def api_leads():
     """Retorna todos los leads desde PostgreSQL (esquema crm)"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -1925,7 +1959,7 @@ def api_leads():
 def eliminar_lead(lead_id):
     """Eliminar un lead"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -1953,7 +1987,7 @@ def eliminar_lead(lead_id):
 def actualizar_lead(lead_id):
     """Actualizar datos de un lead"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -2043,7 +2077,7 @@ def health_check():
 def get_barrios_disponibles():
     """Devuelve la lista de barrios válidos para el selector de scraping"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -2071,7 +2105,7 @@ def get_barrios_disponibles():
 def obtener_barrios():
     """Obtener datos de barrios desde core.barrios_datos (fallback: entorno.json / GASTRONOMY_DATA)."""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
 
     try:
@@ -2138,7 +2172,7 @@ def obtener_barrios():
 def crear_barrio():
     """Crea o actualiza un barrio en core.barrios_datos (tipo_dato='entorno')."""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     try:
         from database import asegurar_tabla_barrios_datos, upsert_barrio_dato
@@ -2169,7 +2203,7 @@ def crear_barrio():
 def generar_entorno_json_endpoint():
     """Exporta entorno.json desde core.barrios_datos (fallback: entorno.json local)."""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     try:
         from database import obtener_barrios_datos
@@ -2202,7 +2236,7 @@ def generar_entorno_json_endpoint():
 def obtener_barrio_detalle(nombre):
     """Obtiene los datos de entorno de un barrio específico."""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     try:
         from database import obtener_barrios_datos
@@ -2233,7 +2267,7 @@ def obtener_barrio_detalle(nombre):
 def actualizar_barrio(nombre):
     """Actualiza los datos de entorno de un barrio en core.barrios_datos."""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     try:
         from database import asegurar_tabla_barrios_datos, upsert_barrio_dato
@@ -2256,7 +2290,7 @@ def actualizar_barrio(nombre):
 def eliminar_barrio(nombre):
     """Elimina un barrio de core.barrios_datos (tipo_dato='entorno')."""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     try:
         from database import eliminar_barrio_dato
@@ -2323,7 +2357,7 @@ Devolvé ÚNICAMENTE un JSON válido (sin markdown, sin ```json, sin explicacion
 def regenerar_barrio(nombre):
     """Regenera la ficha de entorno de un barrio usando Gemini IA y la persiste en core.barrios_datos."""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     try:
         from database import asegurar_tabla_barrios_datos, upsert_barrio_dato
@@ -2352,7 +2386,7 @@ def regenerar_barrio(nombre):
 def obtener_market_status():
     """Obtener estado y metadatos del último scraping (DB primero, fallback scraping.json)."""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
 
     zona = (request.args.get('zona') or '').strip().lower() or None
@@ -2404,7 +2438,7 @@ def obtener_market_status():
 def obtener_market_stats():
     """Obtener estadísticas de mercado desde core.barrios_datos (fallback: scraping.json)."""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
 
     zona = (request.args.get('zona') or '').strip().lower() or None
@@ -2448,7 +2482,7 @@ def obtener_market_stats():
 def run_market_scrape_endpoint():
     """Ejecuta el scraper de mercado en segundo plano."""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -3065,7 +3099,7 @@ def debug_db():
 def api_citas():
     """Retorna todas las citas desde PostgreSQL"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -3177,7 +3211,7 @@ def api_citas():
 def api_panel_nueva_cita():
     """Crea una cita desde el panel admin (delegando a citas.crear_cita)"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"status": "error", "error": "Unauthorized"}), 403
     
     try:
@@ -3244,7 +3278,7 @@ def api_panel_nueva_cita():
 def db_status():
     """Verifica el estado de la conexión a PostgreSQL"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     status = {
@@ -3295,7 +3329,7 @@ def db_status():
 def api_propiedades():
     """Retorna la lista de propiedades para el buscador del panel admin"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -3331,7 +3365,7 @@ def api_propiedades():
 def api_send_manual_message_main():
     """Endpoint para enviar mensajes manuales vía WhatsApp"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     data = request.json
@@ -3354,7 +3388,7 @@ def api_send_manual_message_main():
 def api_config_horarios():
     """Obtiene o guarda la configuración de horarios de visita"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     if request.method == "POST":
@@ -3396,7 +3430,7 @@ def api_config_horarios():
 def diagnostico_citas():
     """Endpoint para diagnosticar citas para mañana"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -3441,7 +3475,7 @@ def diagnostico_citas():
 def db_check():
     """Verificación rápida de la base de datos"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     results = {}
@@ -3509,7 +3543,7 @@ def debug_files():
 def enviar_seguimiento_manual():
     """Endpoint para activar manualmente el envío de seguimientos post-visita"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -3537,7 +3571,7 @@ def enviar_seguimiento_manual():
 def ejecutar_cron_diario():
     """Ejecuta el proceso diario completo (recordatorios + seguimiento)"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -3566,7 +3600,7 @@ def ejecutar_cron_diario():
 @app.route('/api/exportar/leads', methods=['GET'])
 def export_leads_main():
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY: return jsonify({"error": "Unauthorized"}), 403
+    if not _is_admin_authorized(): return jsonify({"error": "Unauthorized"}), 403
     try:
         desde = request.args.get('desde')
         hasta = request.args.get('hasta')
@@ -3590,7 +3624,7 @@ def export_leads_main():
 @app.route('/api/exportar/citas', methods=['GET'])
 def export_citas_main():
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY: return jsonify({"error": "Unauthorized"}), 403
+    if not _is_admin_authorized(): return jsonify({"error": "Unauthorized"}), 403
     try:
         desde = request.args.get('desde')
         hasta = request.args.get('hasta')
@@ -3614,7 +3648,7 @@ def export_citas_main():
 @app.route('/api/calendar/sync/<string:cita_id>', methods=['POST'])
 def sync_calendar_main(cita_id):
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY: return jsonify({"error": "Unauthorized"}), 403
+    if not _is_admin_authorized(): return jsonify({"error": "Unauthorized"}), 403
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
@@ -3740,7 +3774,7 @@ def fix_db_direct():
 def get_contactos_web():
     """Lee contactos web de core.personas + dante.formularios"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -3878,7 +3912,7 @@ def get_contactos_web():
 def update_contacto_web(persona_id):
     """Actualiza un contacto web (persona + último formulario)"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -3953,7 +3987,7 @@ def update_contacto_web(persona_id):
 def delete_contacto_web(persona_id):
     """Elimina un contacto web y sus datos relacionados"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -3978,7 +4012,7 @@ def delete_contacto_web(persona_id):
 def get_persona_historial(persona_id):
     """Historial unificado de una persona usando la vista core.interacciones."""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
 
     try:
@@ -4067,7 +4101,7 @@ def get_persona_historial(persona_id):
 def get_consultas_chat():
     """Lee las consultas del chat IA desde dante.consultas_chat (con notas internas)"""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -4172,7 +4206,7 @@ def get_consultas_chat():
 def guardar_nota_consulta(consulta_id):
     """Guarda o actualiza una nota interna en una consulta del chat."""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -4210,7 +4244,7 @@ def guardar_nota_consulta(consulta_id):
 def eliminar_consulta_chat(consulta_id):
     """Elimina una consulta del chat permanentemente."""
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -4241,7 +4275,7 @@ def exportar_unificado_multihoja():
     - Citas, Leads, Contactos Web, Consultas Chat, Propiedades
     """
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
     
     try:
@@ -4374,7 +4408,7 @@ def get_precios_barrios():
     con fallback automático a precios_barrios.json.
     """
     key = request.args.get('key')
-    if key != ADMIN_ACCESS_KEY:
+    if not _is_admin_authorized():
         return jsonify({"error": "Unauthorized"}), 403
 
     try:

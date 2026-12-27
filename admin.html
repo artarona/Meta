@@ -2421,12 +2421,15 @@
             return true;
         }
 
-        // Helper para fetch con clave
+        // Helper para fetch con clave por header (sin exponerla en la URL)
         async function fetchConClave(url, options = {}) {
-            const urlConClave = url.includes('?') ? `${url}&key=${adminKey}` : `${url}?key=${adminKey}`;
+            const headers = Object.assign({}, options.headers || {}, {
+                'X-Admin-Key': adminKey || ''
+            });
+            const fetchOptions = Object.assign({}, options, { headers });
 
             try {
-                const response = await fetch(urlConClave, options);
+                const response = await fetch(url, fetchOptions);
                 if (!response.ok) {
                     throw new Error(`Error ${response.status}: ${response.statusText}`);
                 }
