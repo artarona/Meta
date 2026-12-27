@@ -1745,6 +1745,18 @@
                     </select>
                 </div>
             </div>
+            <div id="warning-fichas-pendientes" style="display: none; margin: 0 0 1rem 0; padding: 0.9rem 1.1rem; border-radius: 10px; background: #fffbeb; border: 1px solid #f59e0b; border-left: 5px solid #f59e0b; color: #78350f;">
+                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap;">
+                    <div>
+                        <strong>⚠️ Fichas regeneradas pendientes de subir a GitHub / web</strong>
+                        <div style="font-size: 0.85rem; margin-top: 0.3rem;">
+                            En Render son temporales hasta el próximo redeploy. Guardá el PDF en tu carpeta local <code>fichas/</code> y subilo a <code>API_Meta</code> y <code>dantepropiedades.com.ar</code>.
+                        </div>
+                        <div id="warning-fichas-lista" style="font-size: 0.85rem; margin-top: 0.45rem; font-weight: 600;"></div>
+                    </div>
+                    <button class="btn btn-outline" style="padding: 4px 10px; font-size: 0.8rem;" onclick="limpiarWarningFichas()">Marcar como subidas</button>
+                </div>
+            </div>
             <div class="citas-grid" id="propiedades-container">
                 <!-- Propiedades cargadas dinámicamente -->
             </div>
@@ -3714,6 +3726,47 @@
             });
 
             container.innerHTML = html;
+            actualizarWarningFichas();
+        }
+
+        const FICHAS_PENDIENTES_KEY = 'dante_fichas_pendientes';
+
+        function obtenerFichasPendientes() {
+            try {
+                const raw = sessionStorage.getItem(FICHAS_PENDIENTES_KEY);
+                const arr = raw ? JSON.parse(raw) : [];
+                return Array.isArray(arr) ? arr : [];
+            } catch (_) {
+                return [];
+            }
+        }
+
+        function actualizarWarningFichas() {
+            const box = document.getElementById('warning-fichas-pendientes');
+            const lista = document.getElementById('warning-fichas-lista');
+            if (!box || !lista) return;
+            const pendientes = obtenerFichasPendientes();
+            if (pendientes.length === 0) {
+                box.style.display = 'none';
+                return;
+            }
+            const archivos = pendientes.map(id => `FICHA_${id}.pdf`).join(', ');
+            lista.innerHTML = `Pendientes: <code>${archivos}</code>`;
+            box.style.display = 'block';
+        }
+
+        function registrarFichaPendiente(propId) {
+            const pendientes = obtenerFichasPendientes();
+            if (!pendientes.includes(propId)) {
+                pendientes.push(propId);
+                sessionStorage.setItem(FICHAS_PENDIENTES_KEY, JSON.stringify(pendientes));
+            }
+            actualizarWarningFichas();
+        }
+
+        function limpiarWarningFichas() {
+            sessionStorage.removeItem(FICHAS_PENDIENTES_KEY);
+            actualizarWarningFichas();
         }
 
         async function abrirFichaPDF(propId, regenerar = false) {
@@ -3740,6 +3793,11 @@
                 const url = window.URL.createObjectURL(blob);
                 window.open(url, '_blank');
                 setTimeout(() => window.URL.revokeObjectURL(url), 60000);
+
+                if (regenerar) {
+                    registrarFichaPendiente(propId);
+                    mostrarToast(`⚠️ Ficha ${propId} regenerada. Recordá guardarla en fichas/ local y subirla a GitHub / web.`, 'warning', 7000);
+                }
             } catch (err) {
                 console.error('Error abriendo ficha PDF:', err);
                 mostrarToast(`❌ ${err.message}`, 'error');
