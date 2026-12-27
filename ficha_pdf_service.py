@@ -97,22 +97,42 @@ def _obtener_coordenadas(propiedad):
 
 
 def _descargar_mapa_estatico(lat, lon):
-    """Intenta descargar un mapa estático PNG de OpenStreetMap. Devuelve ruta temporal o None."""
+    """Intenta descargar un mapa estático PNG (Google -> Geoapify -> OSM). Devuelve ruta temporal o None."""
     if lat is None or lon is None:
         return None
-    try:
-        url = (
-            f"https://staticmap.openstreetmap.de/staticmap.php"
-            f"?center={lat},{lon}&zoom=15&size=720x320&markers={lat},{lon},red-pushpin"
+
+    urls = []
+    gmaps_key = os.environ.get("GOOGLE_MAPS_API_KEY") or os.environ.get("GMAPS_API_KEY")
+    if gmaps_key:
+        urls.append(
+            f"https://maps.googleapis.com/maps/api/staticmap"
+            f"?center={lat},{lon}&zoom=15&size=720x320&scale=2"
+            f"&markers=color:red|{lat},{lon}&key={gmaps_key.strip()}"
         )
-        resp = requests.get(url, headers={"User-Agent": "DantePropiedadesCRM/1.0"}, timeout=6)
-        if resp.status_code == 200 and resp.content[:8] == b"\x89PNG\r\n\x1a\n":
-            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
-            tmp.write(resp.content)
-            tmp.close()
-            return tmp.name
-    except Exception:
-        pass
+
+    geoapify_key = os.environ.get("GEOAPIFY_API_KEY")
+    if geoapify_key:
+        urls.append(
+            f"https://maps.geoapify.com/v1/staticmap"
+            f"?style=osm-carto&width=720&height=320&center=lonlat:{lon},{lat}&zoom=15"
+            f"&marker=lonlat:{lon},{lat};color:%23232deb;size:medium&apiKey={geoapify_key.strip()}"
+        )
+
+    urls.append(
+        f"https://staticmap.openstreetmap.de/staticmap.php"
+        f"?center={lat},{lon}&zoom=15&size=720x320&markers={lat},{lon},red-pushpin"
+    )
+
+    for url in urls:
+        try:
+            resp = requests.get(url, headers={"User-Agent": "DantePropiedadesCRM/1.0"}, timeout=7)
+            if resp.status_code == 200 and resp.content[:8] == b"\x89PNG\r\n\x1a\n":
+                tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
+                tmp.write(resp.content)
+                tmp.close()
+                return tmp.name
+        except Exception:
+            continue
     return None
 
 
@@ -225,7 +245,7 @@ def generar_ficha_pdf_bytes(propiedad, base_dir=None, datos_entorno=None, datos_
         pdf.set_text_color(*COLOR_TEXT_MAIN)
         pdf.multi_cell(186, 8, _clean_latin1(propiedad.get("titulo") or "Propiedad sin título"))
 
-        # Precio
+        # Precio + Precio/m² (siempre visible en AR$ o USD) + Expensas
         moneda = _clean_latin1(propiedad.get("moneda_precio") or propiedad.get("moneda") or "USD")
         try:
             precio_val = float(propiedad.get("precio") or 0)
@@ -234,21 +254,39 @@ def generar_ficha_pdf_bytes(propiedad, base_dir=None, datos_entorno=None, datos_
             precio_val = 0
             precio_str = "Consultar precio"
 
+        m2_raw = propiedad.get("metros_cuadrados") or propiedad.get("m2")
+        try:
+            m2_val = float(m2_raw) if m2_raw else 0
+        except (ValueError, TypeError):
+            m2_val = 0
+
         pdf.ln(1)
         pdf.set_x(12)
         pdf.set_font("helvetica", "B", 17)
         pdf.set_text_color(*COLOR_SUCCESS)
         pdf.cell(0, 8, precio_str, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
-        # Ubicación
+        if precio_val > 0 and m2_val > 0:
+            precio_m2_str = f"{moneda} {int(round(precio_val / m2_val)):,} / m2".replace(",", ".")
+            pdf.set_x(12)
+            pdf.set_font("helvetica", "", 10)
+            pdf.set_text_color(*COLOR_PRIMARY_DARK)
+            pdf.cell(0, 5, _clean_latin1(f"Valor por m2: {precio_m2_str}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+        # Ubicación + link rápido a Google Maps
         barrio = (propiedad.get("barrio") or "").strip()
         direccion = (propiedad.get("direccion") or "").strip()
         ubic_str = " - ".join([p for p in [direccion, barrio] if p]) or "Consultar ubicación"
+        ubic_completa = f"{ubic_str}, CABA, Argentina" if ("caba" not in ubic_str.lower() and "argentina" not in ubic_str.lower()) else ubic_str
+        maps_link_p1 = _google_maps_url(propiedad)
         pdf.set_x(12)
-        pdf.set_font("helvetica", "", 11)
+        pdf.set_font("helvetica", "", 10.5)
         pdf.set_text_color(*COLOR_TEXT_MUTED)
-        pdf.cell(0, 6, _clean_latin1(ubic_str), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-        pdf.ln(4)
+        pdf.cell(140, 6, _clean_latin1(ubic_completa), new_x=XPos.RIGHT, new_y=YPos.TOP)
+        pdf.set_font("helvetica", "B", 9)
+        pdf.set_text_color(*COLOR_PRIMARY)
+        pdf.cell(46, 6, _clean_latin1("Ver en el Mapa ->"), link=maps_link_p1, align="R", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.ln(3)
 
         # Foto principal
         fotos_raw = propiedad.get("fotos") or []

@@ -193,6 +193,19 @@ def api_propiedad_ficha_pdf(prop_id):
         incluir_entorno = request.args.get('entorno', '1') != '0'
         incluir_mapa = request.args.get('mapa', '1') != '0'
         forzar_descarga = request.args.get('download', '0') == '1'
+        regenerar = request.args.get('regenerar', '0') == '1'
+
+        # Si ya existe la ficha estática en fichas/ y no se pidió regenerar, servirla al instante
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        prop_id_real = str(propiedad.get('id_temporal') or prop_id).strip()
+        ficha_estatica = os.path.join(FICHAS_DIR, f"FICHA_{prop_id_real}.pdf")
+        if os.path.isfile(ficha_estatica) and not regenerar and incluir_entorno and incluir_mapa:
+            return send_file(
+                ficha_estatica,
+                mimetype='application/pdf',
+                as_attachment=forzar_descarga,
+                download_name=f"FICHA_{prop_id_real}.pdf"
+            )
 
         barrio_norm = (propiedad.get('barrio') or '').strip().lower()
         operacion_norm = (propiedad.get('operacion') or 'venta').strip().lower()
