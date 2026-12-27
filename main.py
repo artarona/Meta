@@ -2331,7 +2331,7 @@ Devolvé ÚNICAMENTE un JSON válido (sin markdown, sin ```json, sin explicacion
         return None, "No hay GEMINI_KEY configuradas en Render"
 
     modelos = []
-    for m in [WORKING_MODEL, "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]:
+    for m in ["gemini-3.8-flash", "gemini-3.5-flash-lite", WORKING_MODEL]:
         if m and m not in modelos:
             modelos.append(m)
 

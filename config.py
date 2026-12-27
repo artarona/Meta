@@ -20,7 +20,9 @@ whatsapp_token_lock = threading.Lock()
 # ========== CONFIGURACIÓN ==========
 VERIFY_TOKEN = "mi_token_secreto_123"
 # 🔥 CAMBIO IMPORTANTE: Usar variable de entorno para el token
-ACCESS_TOKEN = os.environ.get("WHATSAPP_TOKEN", "EAAJYsGl5pHgBQz2NpRHUAItiHE0GznHoZBd6Mk8BarPC2ny5Ih2PgPtp2qGneVhDI5KTs5ejmlVoP9vsCTZA0csphcsBtjSOpExZCWKWni1OcgEA7KfMHwpZBg0Mkvb7SWBu0Kg8ar0PRNohAmZAKeOmvW61LZA1qOXemD8HVce0vZBNLSqqZAstYO2vlNiTDQZDZD")
+ACCESS_TOKEN = os.environ.get("WHATSAPP_TOKEN")
+if not ACCESS_TOKEN:
+    raise RuntimeError("❌ WHATSAPP_TOKEN no configurado en env vars")
 
 # config.py
 
@@ -79,4 +81,4 @@ if not GEMINI_KEYS:
         "❌ No hay GEMINI_KEY configuradas. "
         "Configurá GEMINI_KEY_1 y GEMINI_KEY_2 como env vars en Render."
     )
-WORKING_MODEL = os.environ.get("WORKING_MODEL", "gemini-2.0-flash-001")
+WORKING_MODEL = os.environ.get("WORKING_MODEL", "gemini-3.8-flash")
