@@ -55,22 +55,58 @@ def _buscar_logo(base_dir):
     return None
 
 
-def _resolver_ruta_foto(foto, base_dir):
+def _resolver_ruta_foto(foto, base_dir, tmp_files=None):
     if not foto:
         return None
     s = str(foto).strip()
     if s.startswith("http://") or s.startswith("https://"):
+        try:
+            r = requests.get(s, headers={"User-Agent": "DantePropiedadesCRM/1.0"}, timeout=6)
+            if r.status_code == 200 and len(r.content) > 1000:
+                ext = ".png" if r.content[:8] == b"\x89PNG\r\n\x1a\n" else ".jpg"
+                tmp = tempfile.NamedTemporaryFile(delete=False, suffix=ext)
+                tmp.write(r.content)
+                tmp.close()
+                if tmp_files is not None:
+                    tmp_files.append(tmp.name)
+                return tmp.name
+        except Exception:
+            return None
         return None
     limpio = s.lstrip("/\\").replace("/", os.sep)
+    basename = os.path.basename(limpio)
     candidatos = [
         os.path.join(base_dir, limpio),
-        os.path.join(base_dir, "imgs", os.path.basename(limpio)),
+        os.path.join(base_dir, "imgs", basename),
+        os.path.join(base_dir, basename),
         s,
     ]
     for path in candidatos:
         if path and os.path.isfile(path):
             return path
     return None
+
+
+def _buscar_fotos_por_id(prop_id, base_dir):
+    """Fallback: busca imágenes locales en imgs/ o raíz cuyo nombre comience con '<prop_id>-' o '<prop_id>_'."""
+    if not prop_id:
+        return []
+    prefijos = (f"{prop_id.lower()}-", f"{prop_id.lower()}_")
+    exts = (".jpg", ".jpeg", ".png", ".webp")
+    encontradas = []
+    for folder in (os.path.join(base_dir, "imgs"), base_dir):
+        if not os.path.isdir(folder):
+            continue
+        try:
+            for name in sorted(os.listdir(folder)):
+                nl = name.lower()
+                if nl.startswith(prefijos) and nl.endswith(exts):
+                    full = os.path.join(folder, name)
+                    if os.path.isfile(full) and full not in encontradas:
+                        encontradas.append(full)
+        except Exception:
+            continue
+    return encontradas
 
 
 def _normalizar_direccion_ar(texto):
@@ -143,11 +179,12 @@ def _obtener_coordenadas(propiedad):
         if not q_key or q_key in seen:
             continue
         seen.add(q_key)
+        # 1. Nominatim (OSM)
         try:
             resp = requests.get(
                 "https://nominatim.openstreetmap.org/search",
                 params={"q": q, "format": "json", "limit": 1},
-                headers={"User-Agent": "DantePropiedadesCRM/1.0"},
+                headers={"User-Agent": "DantePropiedadesCRM/1.0 (https://dantepropiedades.com.ar)"},
                 timeout=6,
             )
             if resp.status_code == 200:
@@ -155,7 +192,23 @@ def _obtener_coordenadas(propiedad):
                 if items:
                     return float(items[0]["lat"]), float(items[0]["lon"])
         except Exception:
-            continue
+            pass
+        # 2. Fallback: Photon (no suele bloquear IPs de datacenter como Render)
+        try:
+            resp = requests.get(
+                "https://photon.komoot.io/api/",
+                params={"q": q, "limit": 1},
+                headers={"User-Agent": "DantePropiedadesCRM/1.0"},
+                timeout=6,
+            )
+            if resp.status_code == 200:
+                features = (resp.json() or {}).get("features") or []
+                if features:
+                    coords = (features[0].get("geometry") or {}).get("coordinates") or []
+                    if len(coords) == 2:
+                        return float(coords[1]), float(coords[0])
+        except Exception:
+            pass
     return None, None
 
 
@@ -184,21 +237,28 @@ def _construir_mapa_tiles_osm(lat, lon, zoom=16, width=720, height=300):
         canvas = Image.new("RGB", (width, height), (235, 240, 245))
         tiles_ok = 0
 
+        tile_providers = [
+            f"https://basemaps.cartocdn.com/rastertiles/voyager/{zoom}/{{tx}}/{{ty}}.png",
+            f"https://tile.openstreetmap.org/{zoom}/{{tx}}/{{ty}}.png",
+        ]
+
         for tx in range(tx_min, tx_max + 1):
             for ty in range(ty_min, ty_max + 1):
-                tile_url = f"https://tile.openstreetmap.org/{zoom}/{tx}/{ty}.png"
-                try:
-                    r = requests.get(
-                        tile_url,
-                        headers={"User-Agent": "DantePropiedadesCRM/1.0 (https://dantepropiedades.com.ar)"},
-                        timeout=6,
-                    )
-                    if r.status_code == 200 and r.content[:8] == b"\x89PNG\r\n\x1a\n":
-                        with Image.open(BytesIO(r.content)) as tile_img:
-                            canvas.paste(tile_img.convert("RGB"), (tx * tile_size - left, ty * tile_size - top))
-                            tiles_ok += 1
-                except Exception:
-                    continue
+                for tpl in tile_providers:
+                    tile_url = tpl.format(tx=tx, ty=ty)
+                    try:
+                        r = requests.get(
+                            tile_url,
+                            headers={"User-Agent": "DantePropiedadesCRM/1.0 (https://dantepropiedades.com.ar)"},
+                            timeout=6,
+                        )
+                        if r.status_code == 200 and r.content[:8] == b"\x89PNG\r\n\x1a\n":
+                            with Image.open(BytesIO(r.content)) as tile_img:
+                                canvas.paste(tile_img.convert("RGB"), (tx * tile_size - left, ty * tile_size - top))
+                                tiles_ok += 1
+                            break
+                    except Exception:
+                        continue
 
         if tiles_ok == 0:
             return None
@@ -413,13 +473,15 @@ def generar_ficha_pdf_bytes(propiedad, base_dir=None, datos_entorno=None, datos_
         pdf.cell(46, 6, _clean_latin1("Ver en el Mapa ->"), link=maps_link_p1, align="R", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
         pdf.ln(3)
 
-        # Foto principal
+        # Foto principal (con fallback por prefijo '<prop_id>-' en imgs/ y raíz)
         fotos_raw = propiedad.get("fotos") or []
         fotos_locales = []
         for f in fotos_raw:
-            ruta = _resolver_ruta_foto(f, base_dir)
+            ruta = _resolver_ruta_foto(f, base_dir, tmp_files=tmp_files)
             if ruta and ruta not in fotos_locales:
                 fotos_locales.append(ruta)
+        if not fotos_locales:
+            fotos_locales = _buscar_fotos_por_id(prop_id, base_dir)
 
         if fotos_locales:
             try:
