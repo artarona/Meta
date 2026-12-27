@@ -2340,7 +2340,11 @@ Devolvé ÚNICAMENTE un JSON válido (sin markdown, sin ```json, sin explicacion
     for modelo in modelos:
         for idx, api_key in enumerate(keys, start=1):
             try:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent?key={api_key}"
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
+                headers = {
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": api_key
+                }
                 body = {
                     "contents": [{"parts": [{"text": prompt}]}],
                     "generationConfig": {
@@ -2349,7 +2353,7 @@ Devolvé ÚNICAMENTE un JSON válido (sin markdown, sin ```json, sin explicacion
                         "responseMimeType": "application/json"
                     }
                 }
-                resp = requests.post(url, json=body, timeout=30)
+                resp = requests.post(url, headers=headers, json=body, timeout=30)
                 if resp.status_code != 200:
                     err_txt = resp.text[:200]
                     errores.append(f"{modelo}/key{idx}: HTTP {resp.status_code} {err_txt}")
