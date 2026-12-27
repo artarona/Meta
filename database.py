@@ -572,7 +572,7 @@ def actualizar_estado_usuario(user_id, estado, conn=None):
 
 def registrar_lead(user_id, propiedad_id, accion, detalle=""):
     from whatsapp_api import notificar_agente
-    """Registra una interacción de lead en archivo JSON y PostgreSQL - VERSIÓN FIX"""
+    """Registra una interacción de lead en PostgreSQL (y solo usa leads.json como fallback si DB falla)."""
     try:
         log(f"📝 INICIANDO registrar_lead: {user_id}, {propiedad_id}, {accion}")
         
@@ -583,30 +583,7 @@ def registrar_lead(user_id, propiedad_id, accion, detalle=""):
         if propiedad:
             nombre_propiedad = propiedad.get('titulo', 'Propiedad sin título')
         
-        # 1. Guardar en archivo JSON local
-        leads = []
-        if os.path.exists(LEADS_FILE):
-            try:
-                with open(LEADS_FILE, 'r', encoding='utf-8') as f:
-                    leads = json.load(f)
-            except Exception as e:
-                log(f"⚠️ Error cargando leads existentes: {e}. Se iniciará lista nueva para evitar pérdida de datos.")
-        
-        nuevo_lead = {
-            'timestamp': datetime.now().isoformat(),
-            'user_id': user_id,
-            'propiedad_id': propiedad_id,
-            'accion': accion,
-            'detalle': detalle,
-            'propiedad_nombre': nombre_propiedad
-        }
-        leads.append(nuevo_lead)
-        
-        save_json_atomic(LEADS_FILE, leads)
-        
-        log(f"✅ Lead registrado en JSON: {user_id} - {accion}")
-        
-        # 2. GUARDAR EN POSTGRESQL - FIX CRÍTICO
+        # 1. GUARDAR EN POSTGRESQL (fuente única de verdad)
         log("🔄 INICIANDO GUARDADO EN POSTGRESQL...")
         
         # Obtener el nombre del usuario desde su estado
@@ -670,7 +647,24 @@ def registrar_lead(user_id, propiedad_id, accion, detalle=""):
         if lead_id_pg:
             log(f"✅ ✅ ✅ LEAD GUARDADO EN POSTGRESQL: ID {lead_id_pg}")
         else:
-            log("⚠️ Lead NO guardado en PostgreSQL (pero sí en JSON)")
+            log("⚠️ Lead NO guardado en PostgreSQL — guardando respaldo en leads.json", "WARNING")
+            leads = []
+            if os.path.exists(LEADS_FILE):
+                try:
+                    with open(LEADS_FILE, 'r', encoding='utf-8') as f:
+                        leads = json.load(f)
+                except Exception as e:
+                    log(f"⚠️ Error cargando leads existentes: {e}. Se iniciará lista nueva para evitar pérdida de datos.")
+            leads.append({
+                'timestamp': datetime.now().isoformat(),
+                'user_id': user_id,
+                'propiedad_id': propiedad_id,
+                'accion': accion,
+                'detalle': detalle,
+                'propiedad_nombre': nombre_propiedad
+            })
+            save_json_atomic(LEADS_FILE, leads)
+            log(f"✅ Lead guardado en fallback JSON: {user_id} - {accion}")
             
     except Exception as e:
         log(f"🔥 ERROR CRÍTICO en registrar_lead: {e}")
