@@ -2207,6 +2207,7 @@ def obtener_barrio_detalle(nombre):
             return jsonify({
                 "success": True,
                 "nombre": b_key,
+                "data": payload,
                 "datos": payload,
                 "fecha_actualizacion": updated_at.isoformat() if updated_at else None
             })
@@ -2215,7 +2216,7 @@ def obtener_barrio_detalle(nombre):
             with open(entorno_path, 'r', encoding='utf-8') as f:
                 entorno = json.load(f)
             if nombre_norm in entorno:
-                return jsonify({"success": True, "nombre": nombre_norm, "datos": entorno[nombre_norm]})
+                return jsonify({"success": True, "nombre": nombre_norm, "data": entorno[nombre_norm], "datos": entorno[nombre_norm]})
         return jsonify({"success": False, "error": "Barrio no encontrado"}), 404
     except Exception as e:
         logger.error(f"Error obteniendo barrio {nombre}: {e}")
@@ -2232,14 +2233,14 @@ def actualizar_barrio(nombre):
         from database import asegurar_tabla_barrios_datos, upsert_barrio_dato
         nombre_norm = nombre.strip().lower()
         data = request.json or {}
-        payload = data.get('datos') if isinstance(data.get('datos'), dict) else dict(data)
+        payload = data.get('datos') if isinstance(data.get('datos'), dict) else (data.get('data') if isinstance(data.get('data'), dict) else dict(data))
         payload.setdefault('nombre', nombre.title())
         payload['fecha_actualizacion'] = datetime.now().strftime('%Y-%m-%d')
         asegurar_tabla_barrios_datos()
         ok = upsert_barrio_dato(nombre_norm, 'entorno', 'general', payload)
         if not ok:
             return jsonify({"success": False, "error": "No se pudo actualizar en PostgreSQL"}), 500
-        return jsonify({"success": True, "nombre": nombre_norm, "datos": payload})
+        return jsonify({"success": True, "nombre": nombre_norm, "data": payload, "datos": payload})
     except Exception as e:
         logger.error(f"Error actualizando barrio {nombre}: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
@@ -2448,9 +2449,9 @@ def run_market_scrape_endpoint():
 
         try:
             clave_scraping = f"{operacion}_{tipo}"
-            asegurar_tabla_barrios_datos()
-            upsert_barrio_dato(zona, 'scraping', clave_scraping, scraped_data)
             if sample_size > 0:
+                asegurar_tabla_barrios_datos()
+                upsert_barrio_dato(zona, 'scraping', clave_scraping, scraped_data)
                 stats = scraped_data.get('data', {}).get('statistics', {})
                 avg_m2 = stats.get('average_price_per_m2')
                 if avg_m2:
@@ -2464,7 +2465,9 @@ def run_market_scrape_endpoint():
                         "cantidad_usados": sample_size,
                         "cantidad_nuevos": 0
                     })
-            log(f"✅ Scraping persistido en core.barrios_datos: {zona} ({clave_scraping})")
+                log(f"✅ Scraping persistido en core.barrios_datos: {zona} ({clave_scraping})")
+            else:
+                log(f"⏭️ Scraping con 0 props para {zona} ({clave_scraping}) — no se pisa el último válido", "WARNING")
         except Exception as db_err:
             log(f"⚠️ No se pudo persistir scraping en DB: {db_err}", "WARNING")
         

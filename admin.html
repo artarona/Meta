@@ -6104,27 +6104,34 @@ Hola ${cita.nombre}, este es un recordatorio de tu cita:
         async function abrirDetalleBarrio(nombre) {
             mostrarToast(`Cargando detalle de ${nombre}...`, 'info');
             try {
-                const res = await fetchConClave(`/api/barrios/${nombre}`);
-                if (res.success) {
-                    renderizarEditorBarrio(nombre, res.data);
+                const res = await fetchConClave(`/api/barrios/${encodeURIComponent(nombre)}`);
+                if (res && res.success) {
+                    const payload = res.data || res.datos || {};
+                    renderizarEditorBarrio(nombre, payload);
                     document.getElementById('modal-editar-barrio').classList.add('active');
+                } else {
+                    mostrarToast(`❌ ${res?.error || 'No se pudo cargar el barrio'}`, 'error');
                 }
             } catch (error) {
                 console.error('Error cargando detalle:', error);
+                mostrarToast('❌ Error cargando detalle del barrio', 'error');
             }
         }
 
         function renderizarEditorBarrio(nombre, data) {
+            data = data || {};
             document.getElementById('edit-barrio-titulo').innerText = `📝 Editar: ${nombre.toUpperCase()}`;
             const container = document.getElementById('edit-barrio-form-container');
             
-            // Re-mapear categorías si no existen
+            // Soportar tanto formato { resumen_general, categorias: { ... } } como entorno.json plano
             const cat = data.categorias || {};
+            const resumenVal = data.resumen_general || data.descripcion_general || '';
+            const puntajeDefault = Number.isFinite(Number(data.puntuacion_general)) ? Number(data.puntuacion_general) : 50;
             
             let html = `
                 <div class="form-group">
                     <label class="form-label">Resumen General:</label>
-                    <textarea id="edit-barrio-resumen" class="form-control" rows="3">${data.resumen_general || ''}</textarea>
+                    <textarea id="edit-barrio-resumen" class="form-control" rows="3">${resumenVal}</textarea>
                 </div>
                 <div class="form-group">
                     <label class="form-label">Conclusión / Inversores:</label>
@@ -6136,20 +6143,25 @@ Hola ${cita.nombre}, este es un recordatorio de tu cita:
             `;
 
             const categorias = [
-                { id: 'transporte', label: '🚇 Transporte' },
-                { id: 'seguridad', label: '🛡️ Seguridad' },
-                { id: 'gastronomia', label: '🍽️ Gastronomía' },
-                { id: 'comercio', label: '🛍️ Comercio' },
-                { id: 'espacios_verdes', label: '🌳 Espacios Verdes' },
-                { id: 'educacion', label: '🎓 Educación' },
-                { id: 'salud', label: '🏥 Salud' },
-                { id: 'vida_barrio', label: '🎭 Vida de Barrio' },
-                { id: 'finanzas', label: '🏦 Finanzas' },
-                { id: 'contaminacion', label: '🔇 Contaminación' }
+                { id: 'transporte', label: '🚇 Transporte', alt: 'transporte' },
+                { id: 'seguridad', label: '🛡️ Seguridad', alt: 'seguridad' },
+                { id: 'gastronomia', label: '🍽️ Gastronomía', alt: 'gastronomia' },
+                { id: 'comercio', label: '🛍️ Comercio', alt: 'comercio' },
+                { id: 'espacios_verdes', label: '🌳 Espacios Verdes', alt: 'espacios_verdes' },
+                { id: 'educacion', label: '🎓 Educación', alt: 'educacion' },
+                { id: 'salud', label: '🏥 Salud', alt: 'salud' },
+                { id: 'vida_barrio', label: '🎭 Vida de Barrio', alt: 'vida_barrio' },
+                { id: 'finanzas', label: '🏦 Finanzas', alt: 'servicios_financieros' },
+                { id: 'contaminacion', label: '🔇 Contaminación', alt: 'contaminacion' }
             ];
 
             categorias.forEach(c => {
-                const cData = cat[c.id] || { puntuacion: 50, descripcion: '' };
+                let cData = cat[c.id];
+                if (!cData) {
+                    const plano = data[c.alt];
+                    const descPlano = Array.isArray(plano) ? plano.join('\n') : (plano || '');
+                    cData = { puntuacion: puntajeDefault, descripcion: descPlano };
+                }
                 html += `
                     <div style="background: var(--bg); padding: 1rem; border-radius: 8px;">
                         <label class="form-label">${c.label}</label>
