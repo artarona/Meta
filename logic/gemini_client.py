@@ -2,47 +2,41 @@ import os
 from google import genai
 from google.genai import types
 from typing import Optional, Dict, Any, List
+from dotenv import load_dotenv
 
-# ============================================================
+load_dotenv()
+
 # CONFIGURACIÓN DE API KEYS DE GEMINI
 # ============================================================
-# ORDEN DE PRIORIDAD:
-# 1. Si hay clave manual en MANUAL_API_KEY, usar SOLO esa
-# 2. Si no, buscar en variables de entorno GEMINI_KEYS_1, GEMINI_KEYS_2, etc.
+# Las claves se cargan EXCLUSIVAMENTE desde variables de entorno.
+# NUNCA hardcodear claves acá — se filtran a GitHub y Google suspende el proyecto.
 
-# ✅ CLAVE MANUAL - USAR ESTA SIEMPRE
-# ✅ CLAVE MANUAL - COMENTADA PARA USAR .ENV
-# MANUAL_API_KEY = "AIzaSyDD_34SenFY8w_tf5Vr311v3ZLVwny_saw"
+
 
 # Inicializar lista de claves
 API_KEYS = []
 
-# Cargar variables de entorno
-from dotenv import load_dotenv
-load_dotenv()
-
-# Buscar claves en variables de entorno (formato: GEMINI_KEY_1, GEMINI_KEY_2, etc.)
+# Cargar desde GEMINI_KEY_1, GEMINI_KEY_2, ... GEMINI_KEY_9
 for i in range(1, 10):
     key_name = f"GEMINI_KEY_{i}"
     key_value = os.environ.get(key_name)
-    if key_value and key_value.strip():
-        if key_value.strip().startswith('AIza'):
-            API_KEYS.append(key_value.strip())
-            print(f"[OK] {key_name}: Clave cargada exitosamente")
+    if key_value and key_value.strip() and (key_value.strip().startswith('AIza') or key_value.strip().startswith('AQ.')):
+        API_KEYS.append(key_value.strip())
+        print(f"[OK] {key_name}: Clave cargada exitosamente")
 
-# Si no hay claves, intentar con variable simple o usar los fallbacks de config.py
+# Fallback: variable simple GEMINI_API_KEY
 if not API_KEYS:
     single_key = os.environ.get("GEMINI_API_KEY")
-    if single_key and single_key.strip().startswith('AIza'):
+    if single_key and (single_key.strip().startswith('AIza') or single_key.strip().startswith('AQ.')):
         API_KEYS.append(single_key.strip())
         print(f"[OK] GEMINI_API_KEY: Clave cargada")
-    else:
-        # Claves de respaldo (mismas que en config.py)
-        API_KEYS = [
-            "AIzaSyCf_UBys6b4_uceLlN3HtVVy64W_MLkpcw",
-            "AIzaSyBIRmNG2iJVWieK5Z4qY5xWpJWzQwlrkow"
-        ]
-        print(f"[WARN] Usando {len(API_KEYS)} claves de respaldo (fallback)")
+
+# Si no hay NINGUNA clave, fallar ruidoso
+if not API_KEYS:
+    raise RuntimeError(
+        "❌ No hay claves de Gemini configuradas.\n"
+        "Configurá GEMINI_KEY_1 y GEMINI_KEY_2 como env vars en Render."
+    )
 
 # Modelo a usar
 MODEL = os.environ.get("WORKING_MODEL", "gemini-2.0-flash-001")
