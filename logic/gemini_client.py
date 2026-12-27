@@ -39,7 +39,7 @@ if not API_KEYS:
     )
 
 # Modelo a usar
-MODEL = os.environ.get("WORKING_MODEL", "gemini-2.0-flash-001")
+MODEL = os.environ.get("WORKING_MODEL", "gemini-3.8-flash")
 
 print(f"[CONFIG] CONFIGURACIÓN FINAL: Modelo={MODEL}")
 print(f"[KEYS] Claves API disponibles: {len(API_KEYS)}")
