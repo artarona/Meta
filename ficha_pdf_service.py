@@ -185,36 +185,48 @@ def _obtener_coordenadas(propiedad):
                 "https://nominatim.openstreetmap.org/search",
                 params={"q": q, "format": "json", "limit": 1},
                 headers={"User-Agent": "DantePropiedadesCRM/1.0 (https://dantepropiedades.com.ar)"},
-                timeout=6,
+                timeout=7,
             )
             if resp.status_code == 200:
                 items = resp.json()
                 if items:
-                    return float(items[0]["lat"]), float(items[0]["lon"])
-        except Exception:
-            pass
+                    lat, lon = float(items[0]["lat"]), float(items[0]["lon"])
+                    print(f"✅ Geocode Nominatim OK para '{q}': ({lat}, {lon})")
+                    return lat, lon
+            else:
+                print(f"⚠️ Geocode Nominatim HTTP {resp.status_code} para '{q}'")
+        except Exception as e:
+            print(f"⚠️ Geocode Nominatim error para '{q}': {e}")
         # 2. Fallback: Photon (no suele bloquear IPs de datacenter como Render)
         try:
             resp = requests.get(
                 "https://photon.komoot.io/api/",
                 params={"q": q, "limit": 1},
                 headers={"User-Agent": "DantePropiedadesCRM/1.0"},
-                timeout=6,
+                timeout=7,
             )
             if resp.status_code == 200:
                 features = (resp.json() or {}).get("features") or []
                 if features:
                     coords = (features[0].get("geometry") or {}).get("coordinates") or []
                     if len(coords) == 2:
-                        return float(coords[1]), float(coords[0])
-        except Exception:
-            pass
+                        lat, lon = float(coords[1]), float(coords[0])
+                        print(f"✅ Geocode Photon OK para '{q}': ({lat}, {lon})")
+                        return lat, lon
+            else:
+                print(f"⚠️ Geocode Photon HTTP {resp.status_code} para '{q}'")
+        except Exception as e:
+            print(f"⚠️ Geocode Photon error para '{q}': {e}")
+    print(f"⚠️ No se pudo geocodificar la propiedad: {consultas}")
     return None, None
 
 
 def _construir_mapa_tiles_osm(lat, lon, zoom=16, width=720, height=300):
-    """Construye un mapa estático PNG uniendo tiles oficiales de OpenStreetMap con marcador."""
-    if not HAS_PIL or lat is None or lon is None:
+    """Construye un mapa estático PNG uniendo tiles gratuitos (Esri / CartoDB / OSM) con marcador."""
+    if not HAS_PIL:
+        print("⚠️ Pillow (PIL) no está instalado; no se puede armar mapa estático.")
+        return None
+    if lat is None or lon is None:
         return None
     try:
         n = 2.0 ** zoom
@@ -238,31 +250,39 @@ def _construir_mapa_tiles_osm(lat, lon, zoom=16, width=720, height=300):
         tiles_ok = 0
 
         tile_providers = [
-            f"https://basemaps.cartocdn.com/rastertiles/voyager/{zoom}/{{tx}}/{{ty}}.png",
-            f"https://tile.openstreetmap.org/{zoom}/{{tx}}/{{ty}}.png",
+            ("esri", f"https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{zoom}/{{ty}}/{{tx}}"),
+            ("carto", f"https://basemaps.cartocdn.com/rastertiles/voyager/{zoom}/{{tx}}/{{ty}}.png"),
+            ("osm", f"https://tile.openstreetmap.org/{zoom}/{{tx}}/{{ty}}.png"),
         ]
 
+        last_err = None
         for tx in range(tx_min, tx_max + 1):
             for ty in range(ty_min, ty_max + 1):
-                for tpl in tile_providers:
+                for prov_name, tpl in tile_providers:
                     tile_url = tpl.format(tx=tx, ty=ty)
                     try:
                         r = requests.get(
                             tile_url,
                             headers={"User-Agent": "DantePropiedadesCRM/1.0 (https://dantepropiedades.com.ar)"},
-                            timeout=6,
+                            timeout=7,
                         )
-                        if r.status_code == 200 and r.content[:8] == b"\x89PNG\r\n\x1a\n":
+                        ctype = (r.headers.get("Content-Type") or "").lower()
+                        if r.status_code == 200 and len(r.content) > 500 and ("image" in ctype or r.content[:4] == b"\x89PNG" or r.content[:2] == b"\xff\xd8"):
                             with Image.open(BytesIO(r.content)) as tile_img:
                                 canvas.paste(tile_img.convert("RGB"), (tx * tile_size - left, ty * tile_size - top))
                                 tiles_ok += 1
                             break
-                    except Exception:
+                        else:
+                            last_err = f"{prov_name} HTTP {r.status_code} ({ctype})"
+                    except Exception as te:
+                        last_err = f"{prov_name} error: {te}"
                         continue
 
         if tiles_ok == 0:
+            print(f"⚠️ No se pudo descargar ningún tile de mapa para ({lat}, {lon}). Último error: {last_err}")
             return None
 
+        print(f"✅ Mapa estático generado OK con {tiles_ok} tiles para ({lat}, {lon})")
         # Dibujar pin/marcador central
         draw = ImageDraw.Draw(canvas)
         cx, cy = width // 2, height // 2
@@ -273,7 +293,8 @@ def _construir_mapa_tiles_osm(lat, lon, zoom=16, width=720, height=300):
         canvas.save(tmp.name, format="PNG", optimize=True)
         tmp.close()
         return tmp.name
-    except Exception:
+    except Exception as e:
+        print(f"⚠️ Error construyendo mapa estático: {e}")
         return None
 
 
