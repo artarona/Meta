@@ -171,6 +171,75 @@ CITAS_DISPONIBLES = [
 # ========== FUNCIONES UTILITARIAS ==========
 
 # ========== ENDPOINT PARA FICHAS PDF ==========
+@app.route('/api/propiedades/<string:prop_id>/ficha-pdf', methods=['GET'])
+def api_propiedad_ficha_pdf(prop_id):
+    """Genera al vuelo la ficha PDF institucional de una propiedad (con entorno desde core.barrios_datos y mapa)."""
+    if not _is_admin_authorized():
+        return jsonify({"error": "Unauthorized"}), 403
+
+    try:
+        from database import obtener_barrios_datos
+        from ficha_pdf_service import generar_ficha_pdf_bytes
+
+        propiedades = cargar_propiedades_cached()
+        prop_id_clean = prop_id.strip().lower()
+        propiedad = next(
+            (p for p in propiedades if str(p.get('id_temporal') or p.get('id') or '').strip().lower() == prop_id_clean),
+            None
+        )
+        if not propiedad:
+            return jsonify({"error": f"Propiedad '{prop_id}' no encontrada"}), 404
+
+        incluir_entorno = request.args.get('entorno', '1') != '0'
+        incluir_mapa = request.args.get('mapa', '1') != '0'
+        forzar_descarga = request.args.get('download', '0') == '1'
+
+        barrio_norm = (propiedad.get('barrio') or '').strip().lower()
+        operacion_norm = (propiedad.get('operacion') or 'venta').strip().lower()
+        tipo_norm = (propiedad.get('tipo') or 'departamento').strip().lower()
+
+        datos_entorno = None
+        datos_precios = None
+
+        if barrio_norm:
+            if incluir_entorno:
+                rows_ent = obtener_barrios_datos('entorno', barrio=barrio_norm, clave='general')
+                if rows_ent and isinstance(rows_ent[0][2], dict):
+                    datos_entorno = rows_ent[0][2]
+                else:
+                    entorno_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "entorno.json")
+                    if os.path.exists(entorno_path):
+                        with open(entorno_path, 'r', encoding='utf-8') as f:
+                            ent_json = json.load(f)
+                        datos_entorno = ent_json.get(barrio_norm)
+
+            clave_precio = f"{operacion_norm}_{tipo_norm}"
+            rows_pre = obtener_barrios_datos('precios', barrio=barrio_norm, clave=clave_precio)
+            if rows_pre and isinstance(rows_pre[0][2], dict):
+                datos_precios = rows_pre[0][2]
+
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        pdf_bytes = generar_ficha_pdf_bytes(
+            propiedad,
+            base_dir=base_dir,
+            datos_entorno=datos_entorno,
+            datos_precios=datos_precios,
+            incluir_entorno=incluir_entorno,
+            incluir_mapa=incluir_mapa,
+        )
+        return send_file(
+            BytesIO(pdf_bytes),
+            mimetype='application/pdf',
+            as_attachment=forzar_descarga,
+            download_name=f"FICHA_{prop_id}.pdf"
+        )
+    except Exception as e:
+        log(f"❌ Error generando ficha PDF para {prop_id}: {e}", "ERROR")
+        import traceback
+        log(traceback.format_exc(), "ERROR")
+        return jsonify({"error": str(e)}), 500
+
+
 @app.route('/fichas/<prop_id>')
 def serve_ficha_pdf(prop_id):
     """Sirve la ficha técnica en PDF de una propiedad (debe estar pre-generada)"""

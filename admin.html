@@ -3698,9 +3698,12 @@
                             </div>
                         </div>
                         
-                        <div class="card-actions" style="grid-template-columns: 1fr;">
+                        <div class="card-actions" style="grid-template-columns: 1fr 1fr;">
+                            <button class="btn btn-primary" onclick="abrirFichaPDF('${p.id}')">
+                                📄 Ficha PDF
+                            </button>
                             <button class="btn btn-outline" onclick="copiarID('${p.id}')">
-                                📋 Copiar ID para Bot
+                                📋 Copiar ID
                             </button>
                         </div>
                     </div>
@@ -3708,6 +3711,30 @@
             });
 
             container.innerHTML = html;
+        }
+
+        async function abrirFichaPDF(propId) {
+            try {
+                mostrarToast(`📄 Generando ficha PDF de ${propId}...`, 'info');
+                const resp = await fetch(`/api/propiedades/${encodeURIComponent(propId)}/ficha-pdf?entorno=1&mapa=1`, {
+                    headers: { 'X-Admin-Key': adminKey || '' }
+                });
+                if (!resp.ok) {
+                    let detalle = resp.statusText || '';
+                    try {
+                        const errJson = await resp.json();
+                        if (errJson && errJson.error) detalle = errJson.error;
+                    } catch (_) {}
+                    throw new Error(`Error ${resp.status}: ${detalle}`);
+                }
+                const blob = await resp.blob();
+                const url = window.URL.createObjectURL(blob);
+                window.open(url, '_blank');
+                setTimeout(() => window.URL.revokeObjectURL(url), 60000);
+            } catch (err) {
+                console.error('Error abriendo ficha PDF:', err);
+                mostrarToast(`❌ ${err.message}`, 'error');
+            }
         }
 
         function copiarID(id) {
