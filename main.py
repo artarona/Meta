@@ -240,12 +240,25 @@ def api_propiedad_ficha_pdf(prop_id):
             incluir_entorno=incluir_entorno,
             incluir_mapa=incluir_mapa,
         )
-        return send_file(
+
+        # Persistir la versión regenerada en fichas/ (efectivo en el servidor actual hasta el próximo redeploy)
+        if regenerar and incluir_entorno and incluir_mapa:
+            try:
+                os.makedirs(FICHAS_DIR, exist_ok=True)
+                with open(ficha_estatica, 'wb') as f_out:
+                    f_out.write(pdf_bytes)
+                log(f"✅ Ficha estática actualizada en disco: {ficha_estatica}")
+            except Exception as write_err:
+                log(f"⚠️ No se pudo sobrescribir {ficha_estatica}: {write_err}", "WARNING")
+
+        resp = send_file(
             BytesIO(pdf_bytes),
             mimetype='application/pdf',
             as_attachment=forzar_descarga,
-            download_name=f"FICHA_{prop_id}.pdf"
+            download_name=f"FICHA_{prop_id_real}.pdf"
         )
+        resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+        return resp
     except Exception as e:
         log(f"❌ Error generando ficha PDF para {prop_id}: {e}", "ERROR")
         import traceback
