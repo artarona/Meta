@@ -3,14 +3,23 @@ Generador de Fichas PDF en memoria para Dante Propiedades.
 Usa los colores institucionales del CRM (#232deb, #1a23b9, #10b981, #1e293b),
 logo llave.png, datos de entorno/precios desde core.barrios_datos y ubicación en mapa.
 """
+import math
 import os
+import re
 import tempfile
 from datetime import datetime
+from io import BytesIO
 from urllib.parse import quote_plus
 
 import requests
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
+
+try:
+    from PIL import Image, ImageDraw
+    HAS_PIL = True
+except ImportError:
+    HAS_PIL = False
 
 # Paleta institucional de admin.html (:root)
 COLOR_PRIMARY = (35, 45, 235)      # #232deb
@@ -64,8 +73,48 @@ def _resolver_ruta_foto(foto, base_dir):
     return None
 
 
+def _normalizar_direccion_ar(texto):
+    """Limpia abreviaturas comunes argentinas para mejorar la geocodificación en Nominatim."""
+    if not texto:
+        return ""
+    s = str(texto).strip()
+    s = re.sub(r"\bAvda\.?\b", "Avenida", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bAv\.?\b", "Avenida", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bal\s+(\d+)", r"\1", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bPiso\s+\d+.*$", "", s, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", s).strip(" ,-")
+
+
+def _comprimir_imagen_temp(ruta, max_px=1000, quality=76, es_png=False):
+    """Redimensiona y comprime una imagen a archivo temporal para evitar PDFs de 20 MB."""
+    if not HAS_PIL or not ruta or not os.path.isfile(ruta):
+        return ruta, False
+    try:
+        with Image.open(ruta) as img:
+            if es_png and img.mode in ("RGBA", "LA", "P"):
+                img = img.convert("RGBA")
+                w, h = img.size
+                if max(w, h) > max_px:
+                    img.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
+                tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
+                img.save(tmp.name, format="PNG", optimize=True)
+                tmp.close()
+                return tmp.name, True
+
+            img = img.convert("RGB")
+            w, h = img.size
+            if max(w, h) > max_px:
+                img.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
+            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
+            img.save(tmp.name, format="JPEG", quality=quality, optimize=True)
+            tmp.close()
+            return tmp.name, True
+    except Exception:
+        return ruta, False
+
+
 def _obtener_coordenadas(propiedad):
-    """Obtiene (lat, lon) desde la propiedad o geocodificando con Nominatim (OSM)."""
+    """Obtiene (lat, lon) desde la propiedad o geocodificando con Nominatim (varios intentos)."""
     lat = propiedad.get("latitud") or propiedad.get("lat")
     lon = propiedad.get("longitud") or propiedad.get("lng") or propiedad.get("lon")
     if lat is not None and lon is not None:
@@ -74,30 +123,102 @@ def _obtener_coordenadas(propiedad):
         except (ValueError, TypeError):
             pass
 
-    direccion = (propiedad.get("direccion") or "").strip()
+    dir_completa = _normalizar_direccion_ar(propiedad.get("direccion_completa") or "")
+    direccion = _normalizar_direccion_ar(propiedad.get("direccion") or "")
     barrio = (propiedad.get("barrio") or "").strip()
-    query_parts = [p for p in [direccion, barrio, "Buenos Aires", "Argentina"] if p]
-    if len(query_parts) <= 2:
-        return None, None
 
-    try:
-        resp = requests.get(
-            "https://nominatim.openstreetmap.org/search",
-            params={"q": ", ".join(query_parts), "format": "json", "limit": 1},
-            headers={"User-Agent": "DantePropiedadesCRM/1.0"},
-            timeout=5,
-        )
-        if resp.status_code == 200:
-            items = resp.json()
-            if items:
-                return float(items[0]["lat"]), float(items[0]["lon"])
-    except Exception:
-        pass
+    consultas = []
+    if dir_completa:
+        consultas.append(dir_completa)
+    if direccion:
+        consultas.append(", ".join([p for p in [direccion, "CABA", "Argentina"] if p]))
+        if barrio:
+            consultas.append(", ".join([p for p in [direccion, barrio, "Buenos Aires", "Argentina"] if p]))
+    if barrio:
+        consultas.append(f"{barrio}, Ciudad Autonoma de Buenos Aires, Argentina")
+
+    seen = set()
+    for q in consultas:
+        q_key = q.lower().strip()
+        if not q_key or q_key in seen:
+            continue
+        seen.add(q_key)
+        try:
+            resp = requests.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={"q": q, "format": "json", "limit": 1},
+                headers={"User-Agent": "DantePropiedadesCRM/1.0"},
+                timeout=6,
+            )
+            if resp.status_code == 200:
+                items = resp.json()
+                if items:
+                    return float(items[0]["lat"]), float(items[0]["lon"])
+        except Exception:
+            continue
     return None, None
 
 
+def _construir_mapa_tiles_osm(lat, lon, zoom=16, width=720, height=300):
+    """Construye un mapa estático PNG uniendo tiles oficiales de OpenStreetMap con marcador."""
+    if not HAS_PIL or lat is None or lon is None:
+        return None
+    try:
+        n = 2.0 ** zoom
+        lat_rad = math.radians(lat)
+        x_float = (lon + 180.0) / 360.0 * n
+        y_float = (1.0 - math.asinh(math.tan(lat_rad)) / math.pi) / 2.0 * n
+
+        tile_size = 256
+        center_px_x = x_float * tile_size
+        center_px_y = y_float * tile_size
+
+        left = int(center_px_x - width / 2)
+        top = int(center_px_y - height / 2)
+
+        tx_min = left // tile_size
+        ty_min = top // tile_size
+        tx_max = (left + width) // tile_size
+        ty_max = (top + height) // tile_size
+
+        canvas = Image.new("RGB", (width, height), (235, 240, 245))
+        tiles_ok = 0
+
+        for tx in range(tx_min, tx_max + 1):
+            for ty in range(ty_min, ty_max + 1):
+                tile_url = f"https://tile.openstreetmap.org/{zoom}/{tx}/{ty}.png"
+                try:
+                    r = requests.get(
+                        tile_url,
+                        headers={"User-Agent": "DantePropiedadesCRM/1.0 (https://dantepropiedades.com.ar)"},
+                        timeout=6,
+                    )
+                    if r.status_code == 200 and r.content[:8] == b"\x89PNG\r\n\x1a\n":
+                        with Image.open(BytesIO(r.content)) as tile_img:
+                            canvas.paste(tile_img.convert("RGB"), (tx * tile_size - left, ty * tile_size - top))
+                            tiles_ok += 1
+                except Exception:
+                    continue
+
+        if tiles_ok == 0:
+            return None
+
+        # Dibujar pin/marcador central
+        draw = ImageDraw.Draw(canvas)
+        cx, cy = width // 2, height // 2
+        draw.ellipse((cx - 14, cy - 14, cx + 14, cy + 14), fill=(35, 45, 235), outline=(255, 255, 255), width=3)
+        draw.ellipse((cx - 5, cy - 5, cx + 5, cy + 5), fill=(255, 255, 255))
+
+        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
+        canvas.save(tmp.name, format="PNG", optimize=True)
+        tmp.close()
+        return tmp.name
+    except Exception:
+        return None
+
+
 def _descargar_mapa_estatico(lat, lon):
-    """Intenta descargar un mapa estático PNG (Google -> Geoapify -> OSM). Devuelve ruta temporal o None."""
+    """Intenta Google -> Geoapify -> tiles oficiales OSM armados con Pillow."""
     if lat is None or lon is None:
         return None
 
@@ -118,11 +239,6 @@ def _descargar_mapa_estatico(lat, lon):
             f"&marker=lonlat:{lon},{lat};color:%23232deb;size:medium&apiKey={geoapify_key.strip()}"
         )
 
-    urls.append(
-        f"https://staticmap.openstreetmap.de/staticmap.php"
-        f"?center={lat},{lon}&zoom=15&size=720x320&markers={lat},{lon},red-pushpin"
-    )
-
     for url in urls:
         try:
             resp = requests.get(url, headers={"User-Agent": "DantePropiedadesCRM/1.0"}, timeout=7)
@@ -133,7 +249,8 @@ def _descargar_mapa_estatico(lat, lon):
                 return tmp.name
         except Exception:
             continue
-    return None
+
+    return _construir_mapa_tiles_osm(lat, lon)
 
 
 def _google_maps_url(propiedad, lat=None, lon=None):
@@ -148,7 +265,13 @@ class DanteFichaPDF(FPDF):
         super().__init__(orientation="P", unit="mm", format="A4")
         self.base_dir = base_dir
         self.prop_id = _clean_latin1(prop_id)
-        self.logo_path = _buscar_logo(base_dir)
+        logo_orig = _buscar_logo(base_dir)
+        self.logo_tmp_created = False
+        self.logo_path = logo_orig
+        if logo_orig:
+            logo_opt, created = _comprimir_imagen_temp(logo_orig, max_px=260, es_png=True)
+            self.logo_path = logo_opt
+            self.logo_tmp_created = created
         self.set_auto_page_break(auto=True, margin=18)
 
     def header(self):
@@ -218,6 +341,8 @@ def generar_ficha_pdf_bytes(propiedad, base_dir=None, datos_entorno=None, datos_
     prop_id = propiedad.get("id_temporal") or propiedad.get("id") or ""
     pdf = DanteFichaPDF(base_dir=base_dir, prop_id=prop_id)
     tmp_files = []
+    if getattr(pdf, "logo_tmp_created", False) and pdf.logo_path:
+        tmp_files.append(pdf.logo_path)
 
     try:
         # ============ PÁGINA 1: RESUMEN + FOTO PRINCIPAL + CARACTERÍSTICAS ============
@@ -299,7 +424,10 @@ def generar_ficha_pdf_bytes(propiedad, base_dir=None, datos_entorno=None, datos_
         if fotos_locales:
             try:
                 y_img = pdf.get_y()
-                pdf.image(fotos_locales[0], x=12, y=y_img, w=186, h=88)
+                foto_opt, created = _comprimir_imagen_temp(fotos_locales[0], max_px=1200, quality=78)
+                if created:
+                    tmp_files.append(foto_opt)
+                pdf.image(foto_opt, x=12, y=y_img, w=186, h=88)
                 pdf.set_y(y_img + 92)
             except Exception:
                 pass
@@ -401,7 +529,10 @@ def generar_ficha_pdf_bytes(propiedad, base_dir=None, datos_entorno=None, datos_
                 x = x_base + col * (img_w + 6)
                 y = y_base + row * (img_h + 4)
                 try:
-                    pdf.image(ruta, x=x, y=y, w=img_w, h=img_h)
+                    foto_opt, created = _comprimir_imagen_temp(ruta, max_px=900, quality=74)
+                    if created:
+                        tmp_files.append(foto_opt)
+                    pdf.image(foto_opt, x=x, y=y, w=img_w, h=img_h)
                 except Exception:
                     pass
             filas = (len(extras) + 1) // 2
