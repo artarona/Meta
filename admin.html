@@ -3698,9 +3698,12 @@
                             </div>
                         </div>
                         
-                        <div class="card-actions" style="grid-template-columns: 1fr 1fr;">
-                            <button class="btn btn-primary" onclick="abrirFichaPDF('${p.id}')">
+                        <div class="card-actions" style="grid-template-columns: 1fr 1fr 1fr;">
+                            <button class="btn btn-primary" onclick="abrirFichaPDF('${p.id}', false)" title="Abrir ficha estática actual (o generar si no existe)">
                                 📄 Ficha PDF
+                            </button>
+                            <button class="btn btn-outline" onclick="abrirFichaPDF('${p.id}', true)" title="Regenerar ficha con los datos actuales de Entorno/Barrios en Neon">
+                                🔄 Regenerar
                             </button>
                             <button class="btn btn-outline" onclick="copiarID('${p.id}')">
                                 📋 Copiar ID
@@ -3713,10 +3716,16 @@
             container.innerHTML = html;
         }
 
-        async function abrirFichaPDF(propId) {
+        async function abrirFichaPDF(propId, regenerar = false) {
             try {
-                mostrarToast(`📄 Generando ficha PDF de ${propId}...`, 'info');
-                const resp = await fetch(`/api/propiedades/${encodeURIComponent(propId)}/ficha-pdf?entorno=1&mapa=1`, {
+                mostrarToast(
+                    regenerar
+                        ? `🔄 Regenerando ficha PDF de ${propId} con datos actuales de Neon...`
+                        : `📄 Abriendo ficha PDF de ${propId}...`,
+                    'info'
+                );
+                const extra = regenerar ? '&regenerar=1' : '';
+                const resp = await fetch(`/api/propiedades/${encodeURIComponent(propId)}/ficha-pdf?entorno=1&mapa=1${extra}`, {
                     headers: { 'X-Admin-Key': adminKey || '' }
                 });
                 if (!resp.ok) {
