@@ -2304,8 +2304,7 @@ def eliminar_barrio(nombre):
 
 
 def _generar_entorno_barrio_ia(nombre_barrio):
-    """Genera la ficha de entorno de un barrio usando Gemini con rotación de claves."""
-    from logic.gemini_client import call_gemini_with_rotation
+    """Genera la ficha de entorno de un barrio usando Gemini REST API con rotación de claves y modelos."""
     barrio_display = nombre_barrio.strip().title()
     prompt = f"""Sos un experto inmobiliario de Buenos Aires y GBA, Argentina.
 Generá una ficha de entorno REAL, precisa y específica (no genérica) para el barrio/localidad "{barrio_display}".
@@ -2327,9 +2326,57 @@ Devolvé ÚNICAMENTE un JSON válido (sin markdown, sin ```json, sin explicacion
   "vida_barrio": ["item 1", "item 2", "item 3"]
 }}"""
 
-    raw = call_gemini_with_rotation(prompt)
-    if not raw or "temporalmente desactivado" in raw.lower():
-        return None, "Gemini no está disponible o las claves fallaron"
+    keys = [k.strip() for k in (GEMINI_KEYS or []) if k and str(k).strip()]
+    if not keys:
+        return None, "No hay GEMINI_KEY configuradas en Render"
+
+    modelos = []
+    for m in [WORKING_MODEL, "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]:
+        if m and m not in modelos:
+            modelos.append(m)
+
+    errores = []
+    raw = None
+    for modelo in modelos:
+        for idx, api_key in enumerate(keys, start=1):
+            try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent?key={api_key}"
+                body = {
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {
+                        "temperature": 0.6,
+                        "maxOutputTokens": 2048,
+                        "responseMimeType": "application/json"
+                    }
+                }
+                resp = requests.post(url, json=body, timeout=30)
+                if resp.status_code != 200:
+                    err_txt = resp.text[:200]
+                    errores.append(f"{modelo}/key{idx}: HTTP {resp.status_code} {err_txt}")
+                    log(f"⚠️ Gemini {modelo} key{idx} HTTP {resp.status_code}: {err_txt}", "WARNING")
+                    continue
+                data_json = resp.json()
+                candidates = data_json.get("candidates") or []
+                if not candidates:
+                    errores.append(f"{modelo}/key{idx}: sin candidates")
+                    continue
+                parts = (candidates[0].get("content") or {}).get("parts") or []
+                if not parts:
+                    errores.append(f"{modelo}/key{idx}: respuesta vacía")
+                    continue
+                raw = parts[0].get("text", "").strip()
+                if raw:
+                    log(f"✅ Gemini entorno generado con {modelo} (key{idx}) para {barrio_display}")
+                    break
+            except Exception as call_err:
+                errores.append(f"{modelo}/key{idx}: {call_err}")
+                log(f"⚠️ Gemini {modelo} key{idx} excepción: {call_err}", "WARNING")
+        if raw:
+            break
+
+    if not raw:
+        resumen_err = " | ".join(errores[:3]) if errores else "Sin respuesta de Gemini"
+        return None, f"Gemini no disponible ({resumen_err})"
 
     texto = raw.strip()
     if texto.startswith("```"):

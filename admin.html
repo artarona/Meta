@@ -2431,7 +2431,14 @@
             try {
                 const response = await fetch(url, fetchOptions);
                 if (!response.ok) {
-                    throw new Error(`Error ${response.status}: ${response.statusText}`);
+                    let detalle = response.statusText || '';
+                    try {
+                        const errJson = await response.json();
+                        if (errJson && (errJson.error || errJson.message)) {
+                            detalle = errJson.error || errJson.message;
+                        }
+                    } catch (_) {}
+                    throw new Error(`Error ${response.status}: ${detalle}`);
                 }
                 // La respuesta se parsea como JSON automáticamente
                 const data = await response.json();
