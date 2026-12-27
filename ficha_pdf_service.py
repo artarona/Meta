@@ -278,38 +278,9 @@ def _construir_mapa_tiles_osm(lat, lon, zoom=16, width=720, height=300):
 
 
 def _descargar_mapa_estatico(lat, lon):
-    """Intenta Google -> Geoapify -> tiles oficiales OSM armados con Pillow."""
+    """Genera mapa estático PNG con tiles gratuitos (CartoDB Voyager / OpenStreetMap), sin API key."""
     if lat is None or lon is None:
         return None
-
-    urls = []
-    gmaps_key = os.environ.get("GOOGLE_MAPS_API_KEY") or os.environ.get("GMAPS_API_KEY")
-    if gmaps_key:
-        urls.append(
-            f"https://maps.googleapis.com/maps/api/staticmap"
-            f"?center={lat},{lon}&zoom=15&size=720x320&scale=2"
-            f"&markers=color:red|{lat},{lon}&key={gmaps_key.strip()}"
-        )
-
-    geoapify_key = os.environ.get("GEOAPIFY_API_KEY")
-    if geoapify_key:
-        urls.append(
-            f"https://maps.geoapify.com/v1/staticmap"
-            f"?style=osm-carto&width=720&height=320&center=lonlat:{lon},{lat}&zoom=15"
-            f"&marker=lonlat:{lon},{lat};color:%23232deb;size:medium&apiKey={geoapify_key.strip()}"
-        )
-
-    for url in urls:
-        try:
-            resp = requests.get(url, headers={"User-Agent": "DantePropiedadesCRM/1.0"}, timeout=7)
-            if resp.status_code == 200 and resp.content[:8] == b"\x89PNG\r\n\x1a\n":
-                tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
-                tmp.write(resp.content)
-                tmp.close()
-                return tmp.name
-        except Exception:
-            continue
-
     return _construir_mapa_tiles_osm(lat, lon)
 
 
@@ -491,8 +462,10 @@ def generar_ficha_pdf_bytes(propiedad, base_dir=None, datos_entorno=None, datos_
                     tmp_files.append(foto_opt)
                 pdf.image(foto_opt, x=12, y=y_img, w=186, h=88)
                 pdf.set_y(y_img + 92)
-            except Exception:
-                pass
+            except Exception as img_err:
+                print(f"⚠️ Error embebiendo foto principal {fotos_locales[0]}: {img_err}")
+        else:
+            print(f"⚠️ No se encontraron fotos locales para {prop_id} (base_dir={base_dir}, raw={len(fotos_raw)})")
 
         # Grilla de características
         _seccion_titulo(pdf, "Características principales")
@@ -595,8 +568,8 @@ def generar_ficha_pdf_bytes(propiedad, base_dir=None, datos_entorno=None, datos_
                     if created:
                         tmp_files.append(foto_opt)
                     pdf.image(foto_opt, x=x, y=y, w=img_w, h=img_h)
-                except Exception:
-                    pass
+                except Exception as img_err:
+                    print(f"⚠️ Error embebiendo foto galería {ruta}: {img_err}")
             filas = (len(extras) + 1) // 2
             pdf.set_y(y_base + filas * (img_h + 4) + 2)
 
