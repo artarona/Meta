@@ -356,7 +356,7 @@
     "titulo": "Departamento en Alquiler en San Telmo",
     "barrio": "San Telmo",
     "precio": 550000,
-    "ambientes": 4,
+    "ambientes": 2,
     "metros_cuadrados": 33,
     "operacion": "Alquiler",
     "tipo": "Departamento",
