@@ -370,6 +370,54 @@ class DanteFichaPDF(FPDF):
         )
 
 
+def _formatear_categoria_dict(data):
+    """Convierte un dict de categoría de entorno en texto legible (sin llaves ni listas vacías)."""
+    partes = []
+    desc = str(data.get("descripcion") or "").strip()
+    if desc:
+        partes.append(desc)
+
+    etiquetas = {
+        "colectivos": "Colectivos",
+        "estaciones": "Subte / Estaciones",
+        "comisaria": "Comisaría",
+        "restaurantes_destacados": "Restaurantes destacados",
+        "zonas_gastronomicas": "Zonas gastronómicas",
+        "supermercados": "Supermercados",
+        "centros_comerciales": "Centros comerciales",
+        "parques": "Parques y plazas",
+        "escuelas": "Escuelas",
+        "universidades": "Universidades",
+        "hospitales": "Hospitales",
+        "centros_salud": "Centros de salud",
+        "bancos": "Bancos",
+        "cajeros_automaticos": "Cajeros automáticos",
+        "sucursales_bancarias": "Sucursales bancarias",
+        "otros_servicios": "Otros servicios",
+        "bares": "Bares",
+        "cultura": "Cultura",
+        "nivel_ruido": "Nivel de ruido",
+        "fuente": "Fuente principal",
+    }
+
+    for k, v in data.items():
+        if k in ("descripcion", "puntuacion"):
+            continue
+        if v is None or v == "" or v == []:
+            continue
+        etiqueta = etiquetas.get(k, k.replace("_", " ").capitalize())
+        if isinstance(v, list):
+            items = [str(x).strip() for x in v if str(x).strip()]
+            if items:
+                partes.append(f"{etiqueta}: {', '.join(items)}")
+        elif isinstance(v, dict):
+            continue
+        else:
+            partes.append(f"{etiqueta}: {str(v).strip()}")
+
+    return "\n".join(partes)
+
+
 def _seccion_titulo(pdf, texto):
     pdf.ln(3)
     pdf.set_fill_color(*COLOR_BG)
@@ -668,11 +716,17 @@ def generar_ficha_pdf_bytes(propiedad, base_dir=None, datos_entorno=None, datos_
 
             for label, key_plano, key_cat in secciones_entorno:
                 texto_cat = ""
+                cat_obj = None
                 if key_cat in cat_dict and isinstance(cat_dict[key_cat], dict):
-                    texto_cat = cat_dict[key_cat].get("descripcion") or ""
-                    punt_cat = cat_dict[key_cat].get("puntuacion")
+                    cat_obj = cat_dict[key_cat]
+                elif key_plano in datos_entorno and isinstance(datos_entorno.get(key_plano), dict):
+                    cat_obj = datos_entorno.get(key_plano)
+
+                if cat_obj is not None:
+                    punt_cat = cat_obj.get("puntuacion")
                     if punt_cat is not None:
                         label = f"{label} ({punt_cat}/100)"
+                    texto_cat = _formatear_categoria_dict(cat_obj)
                 elif key_plano in datos_entorno:
                     val = datos_entorno.get(key_plano)
                     if isinstance(val, list):

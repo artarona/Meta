@@ -2601,105 +2601,155 @@
   },
   "san telmo": {
     "nombre": "San Telmo",
-    "descripcion_general": "San Telmo es un barrio de Buenos Aires con características únicas.",
-    "conclusion": "San Telmo presenta una opción atractiva para residir o invertir.",
-    "puntuacion_general": 69,
+    "descripcion_general": "San Telmo es el barrio más antiguo de Buenos Aires, reconocido por su arquitectura colonial, calles empedradas, anticuarios y vibrante vida cultural. Combina encanto histórico, excelente gastronomía y cercanía al centro porteño y a Puerto Madero.",
+    "conclusion": "San Telmo es una opción muy atractiva tanto para vivir como para invertir en alquiler tradicional o temporario, gracias a su identidad cultural, fuerte atractivo turístico y conectividad estratégica.",
+    "puntuacion_general": 79,
     "gastronomia": {
-      "puntuacion": 73,
-      "descripcion": "Gastronomía en San Telmo",
+      "puntuacion": 90,
+      "descripcion": "Barrio bohemio con propuesta gastronómica ecléctica que combina bodegones tradicionales, parrillas, cafés de especialidad y bares notables.",
       "restaurantes_destacados": [
-        "Restaurante típico",
-        "Parrilla"
+        "Mercado de San Telmo",
+        "Café San Juan",
+        "El Desnivel",
+        "La Brigada",
+        "Bar El Federal"
       ],
       "zonas_gastronomicas": [
-        "Zona gastronómica"
+        "Mercado de San Telmo (Bolívar y Carlos Calvo)",
+        "Calle Defensa",
+        "Entorno de Plaza Dorrego",
+        "Av. Caseros y Parque Lezama"
       ]
     },
     "servicios_financieros": {
-      "puntuacion": 70,
-      "descripcion": "Servicios financieros en San Telmo",
+      "puntuacion": 74,
+      "descripcion": "Buena cobertura de sucursales bancarias y cajeros automáticos sobre los principales corredores comerciales (Av. Independencia, Av. San Juan y Av. Paseo Colón).",
       "bancos": [
         "Banco Nación",
-        "Banco Provincia"
+        "Banco Provincia",
+        "Banco Ciudad",
+        "Banco Galicia",
+        "Banco Santander"
       ],
-      "cajeros_automaticos": [],
-      "sucursales_bancarias": [],
-      "otros_servicios": []
+      "cajeros_automaticos": [
+        "Red Link y Banelco en Av. Independencia, Av. San Juan y Defensa"
+      ],
+      "sucursales_bancarias": [
+        "Sucursales en Av. Paseo Colón y Av. San Juan"
+      ],
+      "otros_servicios": [
+        "Casas de cambio y locales de pago sobre calle Defensa e Independencia"
+      ]
     },
     "transporte": {
-      "puntuacion": 70,
-      "descripcion": "Transporte público en San Telmo",
+      "puntuacion": 86,
+      "descripcion": "Excelente conectividad con el resto de CABA mediante subte, Metrobus del Bajo y numerosas líneas de colectivo.",
       "estaciones": [
-        "Estación Central",
-        "Subte Línea A"
+        "Subte Línea C - Independencia",
+        "Subte Línea C - San Juan",
+        "Subte Línea E - Independencia",
+        "Subte Línea E - San José / Belgrano",
+        "Metrobus del Bajo (Av. Paseo Colón)"
       ],
       "colectivos": [
-        "15",
+        "22",
+        "24",
+        "28",
         "29",
-        "57",
-        "111"
+        "33",
+        "45",
+        "53",
+        "61",
+        "62",
+        "64",
+        "74",
+        "86",
+        "93",
+        "103",
+        "126",
+        "130",
+        "143",
+        "152"
       ]
     },
     "comercio": {
-      "puntuacion": 72,
-      "descripcion": "Comercios locales en San Telmo",
+      "puntuacion": 80,
+      "descripcion": "Oferta comercial variada con tiendas de antigüedades, galerías de diseño, comercios de cercanía, farmacias y supermercados.",
       "supermercados": [
         "Coto",
+        "Carrefour Express",
         "Día",
-        "Carrefour"
+        "Supermercados de cercanía"
       ],
       "centros_comerciales": [
-        "Shopping"
+        "Mercado de San Telmo",
+        "Paseo comercial de calle Defensa",
+        "Galería El Solar de French"
       ]
     },
     "seguridad": {
-      "puntuacion": 68,
-      "descripcion": "Seguridad en San Telmo",
-      "comisaria": "Comisaría de la zona"
+      "puntuacion": 70,
+      "descripcion": "Presencia policial reforzada en el casco histórico y zonas turísticas; se recomienda precaución habitual durante la noche en calles menos transitadas.",
+      "comisaria": "Comisaría Vecinal 1D (Policía de la Ciudad)"
     },
     "educacion": {
-      "puntuacion": 70,
-      "descripcion": "Educación en San Telmo",
+      "puntuacion": 78,
+      "descripcion": "Cuenta con escuelas públicas y privadas reconocidas y rápida accesibilidad a universidades ubicadas en la Comuna 1.",
       "escuelas": [
-        "Escuela primaria",
-        "Colegio secundario"
+        "Colegio Nacional de Buenos Aires (cercano)",
+        "Escuela Primaria Común N° 3 Bernardino Rivadavia",
+        "Instituto María Auxiliadora",
+        "Escuelas técnicas y medias de la Comuna 1"
       ],
       "universidades": [
-        "Universidad cercana"
+        "UBA - Facultad de Ingeniería (Av. Paseo Colón)",
+        "Universidad Abierta Interamericana (UAI) - Sede Centro",
+        "UADE (cercana)"
       ]
     },
     "salud": {
-      "puntuacion": 69,
-      "descripcion": "Salud en San Telmo",
+      "puntuacion": 76,
+      "descripcion": "Buena cobertura sanitaria con hospital público general cercano, centros de salud y clínicas privadas en el área de influencia.",
       "hospitales": [
-        "Hospital público"
+        "Hospital General de Agudos Dr. Cosme Argerich",
+        "Hospital General de Agudos Dr. José María Ramos Mejía (cercano)"
       ],
       "centros_salud": [
-        "Centro de salud"
+        "CeSAC N° 15",
+        "Clínicas y consultorios médicos sobre Av. San Juan y Av. Independencia"
       ]
     },
     "espacios_verdes": {
-      "puntuacion": 65,
-      "descripcion": "Espacios verdes en San Telmo",
+      "puntuacion": 78,
+      "descripcion": "Destacan sus plazas históricas y el emblemático Parque Lezama, además de su cercanía a la Reserva Ecológica y los parques de Puerto Madero.",
       "parques": [
-        "Plaza principal"
+        "Parque Lezama",
+        "Plaza Dorrego",
+        "Plazoleta San Francisco"
       ]
     },
     "contaminacion": {
-      "puntuacion": 55,
-      "descripcion": "Contaminación en San Telmo",
+      "puntuacion": 60,
+      "descripcion": "Nivel de ruido urbano moderado a alto sobre avenidas principales (Paseo Colón, Independencia y San Juan) y en días de feria sobre calle Defensa; más tranquilo en calles internas.",
       "nivel_ruido": "Medio",
-      "fuente": "Tráfico vehicular"
+      "fuente": "Tráfico vehicular en avenidas y actividad turística de fin de semana"
     },
     "vida_barrio": {
-      "puntuacion": 75,
-      "descripcion": "Vida de barrio en San Telmo",
+      "puntuacion": 92,
+      "descripcion": "Intensa vida cultural y comunitaria durante todo el año, con la tradicional Feria de San Telmo los domingos, milongas, teatros independientes y bares históricos.",
       "bares": [
-        "Bar local",
-        "Cervecería"
+        "Bar El Federal",
+        "Bar Británico",
+        "La Poesía",
+        "Doppelgänger",
+        "Cervecerías artesanales sobre Bolívar y Defensa"
       ],
       "cultura": [
-        "Centro cultural"
+        "Feria de San Telmo (Plaza Dorrego)",
+        "Museo de Arte Moderno de Buenos Aires (MAMBA)",
+        "Museo Histórico Nacional (Parque Lezama)",
+        "Museo del Títere y galerías de arte",
+        "Casas de tango y milongas tradicionales"
       ]
     }
   },
