@@ -1415,9 +1415,14 @@
         }
 
         /* ======================================== */
-        /* MEJORAS MOBILE (<= 640px) - TOUCH FRIENDLY */
+        /* MEJORAS MOBILE (<= 768px) - TOUCH FRIENDLY */
         /* ======================================== */
-        @media (max-width: 640px) {
+        @media (max-width: 768px) {
+            html, body {
+                overflow-x: hidden;
+                width: 100%;
+            }
+
             body {
                 font-size: 15px;
             }
