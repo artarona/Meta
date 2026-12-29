@@ -1414,6 +1414,151 @@
             }
         }
 
+        /* ======================================== */
+        /* MEJORAS MOBILE (<= 640px) - TOUCH FRIENDLY */
+        /* ======================================== */
+        @media (max-width: 640px) {
+            body {
+                font-size: 15px;
+            }
+
+            .container {
+                padding: 0.6rem;
+            }
+
+            .header {
+                padding: 1rem;
+            }
+
+            .header h1 {
+                font-size: 1.25rem !important;
+                gap: 0.6rem !important;
+                line-height: 1.25;
+            }
+
+            .header h1 img {
+                height: 34px !important;
+            }
+
+            /* Evitar que los botones del header se encimen con el título */
+            .header > div[style*="position: absolute"] {
+                position: static !important;
+                margin-top: 0.75rem;
+                flex-wrap: wrap;
+                justify-content: flex-start;
+            }
+
+            .header > div[style*="position: absolute"] button {
+                padding: 0.6rem 0.9rem !important;
+                font-size: 0.88rem !important;
+                min-height: 40px;
+            }
+
+            /* Menú de funciones en 2 columnas grandes y cómodas */
+            .tabs {
+                display: grid !important;
+                grid-template-columns: 1fr 1fr;
+                gap: 0.5rem;
+                margin-bottom: 1rem;
+                padding: 0.5rem;
+            }
+
+            .tab {
+                width: 100% !important;
+                min-width: 0 !important;
+                min-height: 52px;
+                padding: 0.7rem 0.55rem !important;
+                font-size: 0.88rem !important;
+                flex-direction: column;
+                align-items: center;
+                text-align: center;
+                gap: 0.25rem;
+                border-radius: 10px;
+            }
+
+            .tab-icon {
+                font-size: 1.35rem !important;
+            }
+
+            .tab-text strong {
+                font-size: 0.88rem;
+                line-height: 1.15;
+            }
+
+            /* Tarjetas de estadísticas en 2 columnas compactas y legibles */
+            .stats-grid {
+                grid-template-columns: repeat(2, 1fr) !important;
+                gap: 0.6rem;
+            }
+
+            .stat-card {
+                padding: 0.85rem;
+            }
+
+            .stat-number {
+                font-size: 1.5rem !important;
+            }
+
+            /* Filtros e inputs a ancho completo (16px evita zoom automático en iOS) */
+            .tab-header {
+                flex-direction: column;
+                align-items: stretch;
+                gap: 0.75rem;
+            }
+
+            .tab-header h2 {
+                font-size: 1.2rem;
+            }
+
+            .filters {
+                flex-direction: column;
+                align-items: stretch;
+                width: 100%;
+                gap: 0.5rem;
+            }
+
+            .search-box,
+            .select-filter,
+            .form-control {
+                width: 100% !important;
+                min-height: 44px;
+                font-size: 16px !important;
+            }
+
+            /* Botones de acción en tarjetas cómodos para tocar con el dedo */
+            .card-actions {
+                grid-template-columns: 1fr 1fr !important;
+                gap: 0.5rem !important;
+            }
+
+            .card-actions .btn,
+            .btn {
+                min-height: 44px;
+                padding: 0.65rem 0.85rem !important;
+                font-size: 0.92rem !important;
+                justify-content: center;
+            }
+
+            /* Si una card tiene 3 botones (ej. Historial/Editar/Eliminar o Ficha/Regenerar/Copiar),
+               el último ocupa todo el ancho para no apretar 3 botones chicos */
+            .card-actions .btn:nth-child(3):last-child {
+                grid-column: span 2;
+            }
+
+            /* Modales más cómodos en celular */
+            .modal-content {
+                width: 96% !important;
+                max-width: 96% !important;
+                max-height: 92vh;
+                padding: 1rem !important;
+            }
+
+            /* Evitar overflow horizontal en grillas de gráficos y formularios */
+            #subtab-mercado > div[style*="minmax(500px"] {
+                grid-template-columns: 1fr !important;
+            }
+        }
+
 
     </style>
 </head>
